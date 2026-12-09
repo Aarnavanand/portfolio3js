@@ -3,11 +3,9 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { ArrowUpRight, Check, Copy, Github, Linkedin, LoaderCircle, Mail, Send, Twitter } from 'lucide-react';
 import gsap from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import { chapterScrollState, chapters, registerChapterLifecycle } from '@/lib/chapters';
+import { chapters, registerChapterLifecycle, resetChapterProgress } from '@/lib/chapters';
+import { createManagedTimeline } from '@/lib/scrollSetup';
 import { scrollToSection } from '@/lib/navigation';
-
-gsap.registerPlugin(ScrollTrigger);
 
 const contactEmail = process.env.NEXT_PUBLIC_CONTACT_EMAIL;
 const contactChapter = chapters.find(({ id }) => id === 'contact');
@@ -35,9 +33,7 @@ export function ContactSection() {
     const layout = section.querySelector<HTMLElement>('.contact-layout');
     if (!heading || !layout) return;
 
-    const updateChapterState = (active: boolean, progress: number) => {
-      chapterScrollState.contact.active = active;
-      chapterScrollState.contact.progress = progress;
+    const updateChapterState = (active: boolean) => {
       if (active) section.dataset.chapterActive = 'true';
       else delete section.dataset.chapterActive;
     };
@@ -51,19 +47,20 @@ export function ContactSection() {
       const content = [heading, layout];
       gsap.set(content, { autoAlpha: 0, y: reducedMotion ? 0 : 20, filter: 'blur(8px)' });
 
-      const timeline = gsap.timeline({
+      const timeline = createManagedTimeline({
         scrollTrigger: {
           trigger: section,
-          start: 'top top',
-          end: () => `+=${contactScrollLength}%`,
+          start: 'top top+=82',
+          end: () => `+=${window.innerHeight * contactScrollLength / 100}`,
           pin: pin ? section : false,
           pinSpacing: pin,
           scrub: reducedMotion ? false : 0.7,
           anticipatePin: pin ? 1 : 0,
           invalidateOnRefresh: true,
-          onToggle: (self) => updateChapterState(self.isActive, self.progress),
-          onUpdate: (self) => updateChapterState(self.isActive, self.progress),
+          onToggle: (self) => updateChapterState(self.isActive),
+          onUpdate: (self) => updateChapterState(self.isActive),
         },
+        chapterId: 'contact',
       });
 
       timeline.to(heading, {
@@ -95,7 +92,8 @@ export function ContactSection() {
     return () => {
       media.revert();
       unregisterLifecycle();
-      updateChapterState(false, 0);
+      updateChapterState(false);
+      resetChapterProgress('contact');
     };
   }, []);
 
@@ -150,7 +148,7 @@ export function ContactSection() {
         <h2>What's <span>next?</span></h2>
         <p className="section-description">Open to SDE-1 roles in Delhi NCR (Noida, Gurgaon) or remote.</p>
       </header>
-      <div className="contact-layout">
+      <div className="contact-layout" data-chapter-stage>
         <div className="contact-direct">
           <span className="contact-icon"><Mail size={21} aria-hidden="true" /></span>
           <h3>Let's make what's next.</h3>

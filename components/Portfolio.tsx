@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { Menu, X } from 'lucide-react';
 import { ChapterHud } from '@/components/ChapterHud';
+import { ChapterTimeline } from '@/components/ChapterTimeline';
+import { ScrollChoreography } from '@/components/ScrollChoreography';
 import { CustomCursor } from '@/components/InterfaceEffects';
 import { AboutSection } from '@/components/sections/AboutSection';
 import { ContactSection } from '@/components/sections/ContactSection';
@@ -51,6 +53,8 @@ function PortfolioShell({
           <BigBangIntro />
         </SpaceExperience>
       )}
+      <ScrollChoreography quickView={quickView} />
+      <ChapterTimeline />
       <CustomCursor />
       <ChapterHud />
       <header className="site-header">

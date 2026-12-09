@@ -2,15 +2,14 @@
 
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import gsap from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import type { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { featuredProjects, moreProjects, projectAnchorId } from '@/data/projects';
 import { skillGroups } from '@/data/skills';
 import { skillRelations } from '@/data/skillRelations';
-import { chapterScrollState, chapters, registerChapterLifecycle } from '@/lib/chapters';
+import { chapters, registerChapterLifecycle, resetChapterProgress } from '@/lib/chapters';
+import { createManagedTimeline } from '@/lib/scrollSetup';
 import { scrollToSection } from '@/lib/navigation';
 import { SectionHeading } from './SectionHeading';
-
-gsap.registerPlugin(ScrollTrigger);
 
 const skillsChapter = chapters.find(({ id }) => id === 'skills');
 if (!skillsChapter) throw new Error('The Skills chapter is missing from the chapter registry.');
@@ -58,9 +57,6 @@ function updateSkillProgress(
   drifting: { current: boolean },
   self: ScrollTrigger,
 ) {
-  chapterScrollState.skills.active = self.isActive;
-  chapterScrollState.skills.progress = reducedMotion ? 1 : self.progress;
-
   if (self.isActive) section.dataset.chapterActive = 'true';
   else delete section.dataset.chapterActive;
 
@@ -138,8 +134,6 @@ export function SkillsSection({ quickView }: { quickView: boolean }) {
 
     if (quickView) {
       section.dataset.phase = 'clustered';
-      chapterScrollState.skills.active = false;
-      chapterScrollState.skills.progress = 1;
       return;
     }
 
@@ -155,22 +149,22 @@ export function SkillsSection({ quickView }: { quickView: boolean }) {
       const labels = gsap.utils.toArray<HTMLElement>('[data-cluster-label]', section);
       const paths = gsap.utils.toArray<SVGPathElement>('.skills-connection-path', section);
       const stage = stageRef.current;
+      const pinnedStage = section.querySelector<HTMLElement>('.skills-chapter-content');
       if (stage) stage.dataset.mobile = String(mobile);
       const drifting = { current: false };
       let driftTweens: gsap.core.Tween[] = [];
       const gatherEnd = mobile ? 0.5 : 0.33;
-      const chapterTimeline = gsap.timeline({
+      const chapterTimeline = createManagedTimeline({
         scrollTrigger: {
           trigger: section,
-          start: 'top top',
-          end: () => `+=${skillsScrollLength}%`,
-          pin: section,
+          start: 'top top+=82',
+          end: () => `+=${window.innerHeight * skillsScrollLength / 100}`,
+          pin: pinnedStage ?? section,
           pinSpacing: true,
           scrub: reducedMotion ? false : 0.75,
           anticipatePin: 1,
           invalidateOnRefresh: true,
           onToggle: (self) => {
-            chapterScrollState.skills.active = self.isActive;
             if (!self.isActive) {
               drifting.current = false;
               driftTweens.forEach((tween) => tween.pause());
@@ -179,6 +173,7 @@ export function SkillsSection({ quickView }: { quickView: boolean }) {
           onUpdate: (self) => updateSkillProgress(section, reducedMotion, mobile, driftTweens, drifting, self),
           onRefresh: (self) => updateSkillProgress(section, reducedMotion, mobile, driftTweens, drifting, self),
         },
+        chapterId: 'skills',
       });
 
       chapterTimeline.to({}, { duration: 1, ease: 'power3.inOut' }, 0);
@@ -257,8 +252,7 @@ export function SkillsSection({ quickView }: { quickView: boolean }) {
     return () => {
       media.revert();
       unregisterLifecycle();
-      chapterScrollState.skills.active = false;
-      chapterScrollState.skills.progress = 0;
+      resetChapterProgress('skills');
       delete section.dataset.chapterActive;
       parallaxTweenRef.current?.kill();
     };
@@ -310,7 +304,7 @@ export function SkillsSection({ quickView }: { quickView: boolean }) {
       data-phase={quickView ? 'clustered' : 'scatter'}
       data-quick-view={quickView ? 'true' : 'false'}
     >
-      <div className="skills-chapter-content">
+      <div className="skills-chapter-content" data-chapter-stage>
         <SectionHeading
           eyebrow="04 — GALAXY FORMS"
           title="Stars gather into a galaxy."

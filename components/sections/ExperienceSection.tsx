@@ -12,12 +12,10 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import gsap from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { experienceMilestones, type ExperienceIcon } from '@/data/experience';
 import { chapters, registerChapterLifecycle } from '@/lib/chapters';
+import { createManagedTimeline, managedScrollTrigger } from '@/lib/scrollSetup';
 import { SectionHeading } from './SectionHeading';
-
-gsap.registerPlugin(ScrollTrigger);
 
 const experienceChapter = chapters.find(({ id }) => id === 'experience');
 if (!experienceChapter) throw new Error('The Experience chapter is missing from the chapter registry.');
@@ -50,6 +48,7 @@ export function ExperienceSection({ quickView }: { quickView: boolean }) {
     const line = lineRef.current;
     if (!section || !line) return;
 
+    const stage = section.querySelector<HTMLElement>('.experience-stage');
     const cards = Array.from(section.querySelectorAll<HTMLElement>('[data-experience-card]'));
     const rings = Array.from(section.querySelectorAll<HTMLElement>('[data-experience-pulse]'));
     const planet = section.querySelector<HTMLElement>('.experience-planet');
@@ -100,12 +99,12 @@ export function ExperienceSection({ quickView }: { quickView: boolean }) {
         gsap.set(card, entrances[index]);
       });
 
-      const timeline = gsap.timeline({
+      const timeline = createManagedTimeline({
         scrollTrigger: {
           trigger: section,
-          start: 'top top',
-          end: () => `+=${experienceScrollLength}%`,
-          pin: section,
+          start: 'top top+=82',
+          end: () => `+=${window.innerHeight * experienceScrollLength / 100}`,
+          pin: stage ?? section,
           pinSpacing: true,
           scrub: 0.7,
           anticipatePin: 1,
@@ -135,6 +134,7 @@ export function ExperienceSection({ quickView }: { quickView: boolean }) {
             if (self.progress >= 1) startCounter();
           },
         },
+        chapterId: 'experience',
       });
 
       timeline.to(line, { strokeDashoffset: 0, duration: 1, ease: 'power3.inOut' }, 0);
@@ -186,11 +186,12 @@ export function ExperienceSection({ quickView }: { quickView: boolean }) {
         duration: 0.35,
         stagger: 0.07,
         ease: 'expo.out',
-        scrollTrigger: {
+        scrollTrigger: managedScrollTrigger({
           trigger: section,
           start: 'top 68%',
           once: true,
-        },
+          chapterId: 'experience',
+        }),
       });
       return () => {
         fadeIn.scrollTrigger?.kill();
@@ -215,8 +216,9 @@ export function ExperienceSection({ quickView }: { quickView: boolean }) {
       <span className="experience-planet" aria-hidden="true">
         <span className="experience-planet-atmosphere" />
       </span>
-      <SectionHeading
-        eyebrow="05 — LIFE BEGINS"
+      <div className="experience-stage" data-chapter-stage>
+        <SectionHeading
+          eyebrow="05 — LIFE BEGINS"
         title="Building with people."
         description="Learning, leading, and creating alongside others."
       />
@@ -262,10 +264,11 @@ export function ExperienceSection({ quickView }: { quickView: boolean }) {
           })}
         </ol>
       </div>
-      <p className="experience-counter">
-        <span className="sr-only">Team members led: 10+.</span>
-        <span aria-hidden="true">Team members led: <span data-team-count>0</span>+</span>
-      </p>
+        <p className="experience-counter">
+          <span className="sr-only">Team members led: 10+.</span>
+          <span aria-hidden="true">Team members led: <span data-team-count>0</span>+</span>
+        </p>
+      </div>
     </section>
   );
 }

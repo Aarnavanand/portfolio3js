@@ -3,13 +3,12 @@
 import Image from 'next/image';
 import { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { ArrowUpRight, Code2, Compass, Layers3 } from 'lucide-react';
 import { portfolioStats } from '@/data/stats';
-import { chapterScrollState, chapters, registerChapterLifecycle } from '@/lib/chapters';
+import { chapters, registerChapterLifecycle, resetChapterProgress } from '@/lib/chapters';
+import { createManagedScrollTrigger, createManagedTimeline } from '@/lib/scrollSetup';
 import { SectionHeading } from './SectionHeading';
 
-gsap.registerPlugin(ScrollTrigger);
 
 function getAboutChapterScrollLength() {
   const chapter = chapters.find(({ id }) => id === 'about');
@@ -106,27 +105,26 @@ export function AboutSection({ quickView }: { quickView: boolean }) {
       }
 
       const timelineProgress = { value: 0 };
-      const timeline = gsap.timeline({
+      const timeline = createManagedTimeline({
         scrollTrigger: {
           trigger: section,
-          start: 'top top',
-          end: () => `+=${aboutChapterScrollLength}%`,
+          start: 'top top+=82',
+          end: () => `+=${window.innerHeight * aboutChapterScrollLength / 100}`,
           pin: section,
           pinSpacing: true,
           scrub: 0.65,
           anticipatePin: 1,
           invalidateOnRefresh: true,
           onToggle: (self) => {
-            chapterScrollState.about.active = self.isActive;
             if (self.isActive) section.dataset.chapterActive = 'true';
             else delete section.dataset.chapterActive;
           },
           onUpdate: (self) => {
-            chapterScrollState.about.progress = self.progress;
             const nextBeat = Math.min(beats.length - 1, Math.floor(self.progress * beats.length));
             setActiveBeat((currentBeat) => currentBeat === nextBeat ? currentBeat : nextBeat);
           },
         },
+        chapterId: 'about',
       });
 
       timeline.to(timelineProgress, { value: 1, duration: storyDuration, ease: 'power3.inOut' }, 0);
@@ -180,7 +178,7 @@ export function AboutSection({ quickView }: { quickView: boolean }) {
         }
 
         counter.textContent = '0';
-        ScrollTrigger.create({
+        createManagedScrollTrigger({
           trigger: section,
           start: 'top 60%',
           once: true,
@@ -217,8 +215,7 @@ export function AboutSection({ quickView }: { quickView: boolean }) {
       media.revert();
       unregisterLifecycle();
       gsap.killTweensOf(panel);
-      chapterScrollState.about.active = false;
-      chapterScrollState.about.progress = 0;
+      resetChapterProgress('about');
       counters.forEach((counter) => {
         counter.textContent = counter.dataset.count ?? counter.textContent;
       });
@@ -232,7 +229,7 @@ export function AboutSection({ quickView }: { quickView: boolean }) {
         eyebrow="03 — THE FIRST STARS"
         title="The first stars ignite."
       />
-      <div className="about-story-layout">
+      <div className="about-story-layout" data-chapter-stage>
         <div className="about-story-copy">
           <div className="about-panel about-copy">
             <div className="about-beats" aria-live={quickView ? undefined : 'polite'} aria-atomic="true">

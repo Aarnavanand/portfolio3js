@@ -2,24 +2,18 @@
 
 import { Component, Suspense, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
-import { Stars, useAnimations, useGLTF } from '@react-three/drei';
+import { Stars, useAnimations, useGLTF, useProgress } from '@react-three/drei';
 import { Bloom, ChromaticAberration, EffectComposer, Vignette } from '@react-three/postprocessing';
 import { MathUtils, type Group, type InstancedMesh, type Mesh, type PerspectiveCamera } from 'three';
 import * as THREE from 'three';
 import type { BloomEffect, ChromaticAberrationEffect } from 'postprocessing';
 import gsap from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import type { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { introMotion } from '@/components/intro/introMotion';
-import { chapterScrollState, chapters, totalChapterScrollLength } from '@/lib/chapters';
-
-gsap.registerPlugin(ScrollTrigger);
+import { chapterScrollState, getChapterSnapshot, getNormalizedChapterProgress, subscribeChapterState } from '@/lib/chapters';
+import { createManagedScrollTrigger, refreshScrollGeometry } from '@/lib/scrollSetup';
 
 const power3InOut = gsap.parseEase('power3.inOut');
-const heroChapter = chapters.find(({ id }) => id === 'hero');
-const introScrollLength = chapters.find(({ id }) => id === 'intro')?.scrollLength ?? 0;
-if (!heroChapter) throw new Error('The hero chapter is missing from the chapter registry.');
-const heroScrollLength = heroChapter.scrollLength;
-const narrativeScrollLength = totalChapterScrollLength - introScrollLength;
 
 const CAMERA_STOPS = [
   { position: new THREE.Vector3(0, 0, 10), target: new THREE.Vector3(0, 0, 0) },
@@ -32,36 +26,15 @@ const CAMERA_STOPS = [
 
 function useSceneProgress() {
   const progress = useRef(0);
-  const heroEndProgress = useRef(heroScrollLength / narrativeScrollLength);
+  const heroEndProgress = useRef(getNormalizedChapterProgress('hero', 1));
 
   useEffect(() => {
-    const root = document.querySelector<HTMLElement>('#journey');
-    const hero = document.querySelector<HTMLElement>('#home');
-    if (!root || !hero) return;
-
-    const updateHeroEndProgress = () => {
-      const scrollRange = Math.max(1, root.scrollHeight - window.innerHeight);
-      heroEndProgress.current = MathUtils.clamp(hero.offsetHeight / scrollRange, 0.02, 0.3);
+    const update = () => {
+      const chapter = getChapterSnapshot();
+      progress.current = getNormalizedChapterProgress(chapter.activeChapterId, chapter.progress);
     };
-    updateHeroEndProgress();
-    window.addEventListener('resize', updateHeroEndProgress);
-
-    const masterTimeline = gsap.timeline({
-      scrollTrigger: {
-        trigger: root,
-        start: 'top top',
-        end: 'bottom bottom',
-        scrub: 0.8,
-        invalidateOnRefresh: true,
-      },
-    });
-    masterTimeline.to(progress, { current: 1, duration: 1, ease: 'none' });
-
-    return () => {
-      window.removeEventListener('resize', updateHeroEndProgress);
-      masterTimeline.scrollTrigger?.kill();
-      masterTimeline.kill();
-    };
+    update();
+    return subscribeChapterState(update);
   }, []);
 
   return { progress, heroEndProgress };
@@ -975,7 +948,12 @@ function Scene({ reducedMotion }: { reducedMotion: boolean }) {
   const bloom = useRef<BloomEffect>(null);
   const aberrationOffset = useMemo(() => new THREE.Vector2(), []);
   const { size } = useThree();
+  const { active: assetsLoading, progress: assetProgress } = useProgress();
   const isMobile = size.width < 700;
+
+  useEffect(() => {
+    if (!assetsLoading && assetProgress >= 100) refreshScrollGeometry();
+  }, [assetsLoading, assetProgress]);
 
   useEffect(() => {
     const chapterAssets = [
@@ -1000,7 +978,7 @@ function Scene({ reducedMotion }: { reducedMotion: boolean }) {
         return;
       }
 
-      triggers.push(ScrollTrigger.create({
+      triggers.push(createManagedScrollTrigger({
         trigger: section,
         start: 'top bottom',
         once: true,

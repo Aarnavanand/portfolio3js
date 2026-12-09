@@ -11,7 +11,7 @@ export function ProjectsSection() {
         title="Work made to move things forward."
         description="A selection of ideas turned into useful software."
       />
-      <div className="project-gallery">
+      <div className="project-gallery" data-chapter-stage>
         <div className="project-grid">
           {featuredProjects.map((project, index) => (
             <article id={projectAnchorId(project.name)} className={`project-card project-card-${index + 1}`} key={project.name}>
