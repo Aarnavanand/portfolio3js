@@ -6,7 +6,13 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { featuredProjects, moreProjects, projectAnchorId } from '@/data/projects';
 import { skillGroups } from '@/data/skills';
 import { skillRelations } from '@/data/skillRelations';
-import { chapterScrollState, chapters, registerChapterLifecycle } from '@/lib/chapters';
+import {
+  chapterRefreshPriority,
+  chapterScrollState,
+  chapters,
+  setChapterScroll,
+  registerChapterLifecycle,
+} from '@/lib/chapters';
 import { scrollToSection } from '@/lib/navigation';
 import { SectionHeading } from './SectionHeading';
 
@@ -15,6 +21,7 @@ gsap.registerPlugin(ScrollTrigger);
 const skillsChapter = chapters.find(({ id }) => id === 'skills');
 if (!skillsChapter) throw new Error('The Skills chapter is missing from the chapter registry.');
 const skillsScrollLength = skillsChapter.scrollLength;
+const skillsChapterIndex = chapters.findIndex(({ id }) => id === 'skills');
 
 const allSkills = skillGroups.flatMap((group) => group.skills);
 const availableSkills = new Set<string>(allSkills);
@@ -60,6 +67,7 @@ function updateSkillProgress(
 ) {
   chapterScrollState.skills.active = self.isActive;
   chapterScrollState.skills.progress = reducedMotion ? 1 : self.progress;
+  if (self.isActive) setChapterScroll(skillsChapterIndex, reducedMotion ? 1 : self.progress);
 
   if (self.isActive) section.dataset.chapterActive = 'true';
   else delete section.dataset.chapterActive;
@@ -140,7 +148,19 @@ export function SkillsSection({ quickView }: { quickView: boolean }) {
       section.dataset.phase = 'clustered';
       chapterScrollState.skills.active = false;
       chapterScrollState.skills.progress = 1;
-      return;
+      const chapterTrigger = ScrollTrigger.create({
+        trigger: section,
+        start: 'top top',
+        end: 'bottom top',
+        refreshPriority: chapterRefreshPriority('skills'),
+        onUpdate: (self) => setChapterScroll(skillsChapterIndex, self.progress),
+        onRefresh: (self) => {
+          if (self.isActive) setChapterScroll(skillsChapterIndex, self.progress);
+        },
+        onLeave: () => setChapterScroll(skillsChapterIndex, 1),
+        onLeaveBack: () => setChapterScroll(skillsChapterIndex - 1, 1),
+      });
+      return () => chapterTrigger.kill();
     }
 
     const lifecycle = {
@@ -163,12 +183,13 @@ export function SkillsSection({ quickView }: { quickView: boolean }) {
         scrollTrigger: {
           trigger: section,
           start: 'top top',
-          end: () => `+=${skillsScrollLength}%`,
+          end: () => `+=${window.innerHeight * skillsScrollLength / 100}`,
           pin: section,
           pinSpacing: true,
           scrub: reducedMotion ? false : 0.75,
           anticipatePin: 1,
           invalidateOnRefresh: true,
+          refreshPriority: chapterRefreshPriority('skills'),
           onToggle: (self) => {
             chapterScrollState.skills.active = self.isActive;
             if (!self.isActive) {
@@ -178,6 +199,8 @@ export function SkillsSection({ quickView }: { quickView: boolean }) {
           },
           onUpdate: (self) => updateSkillProgress(section, reducedMotion, mobile, driftTweens, drifting, self),
           onRefresh: (self) => updateSkillProgress(section, reducedMotion, mobile, driftTweens, drifting, self),
+          onLeave: () => setChapterScroll(skillsChapterIndex, 1),
+          onLeaveBack: () => setChapterScroll(skillsChapterIndex - 1, 1),
         },
       });
 

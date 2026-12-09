@@ -14,7 +14,12 @@ import {
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { experienceMilestones, type ExperienceIcon } from '@/data/experience';
-import { chapters, registerChapterLifecycle } from '@/lib/chapters';
+import {
+  chapterRefreshPriority,
+  chapters,
+  setChapterScroll,
+  registerChapterLifecycle,
+} from '@/lib/chapters';
 import { SectionHeading } from './SectionHeading';
 
 gsap.registerPlugin(ScrollTrigger);
@@ -22,6 +27,7 @@ gsap.registerPlugin(ScrollTrigger);
 const experienceChapter = chapters.find(({ id }) => id === 'experience');
 if (!experienceChapter) throw new Error('The Experience chapter is missing from the chapter registry.');
 const experienceScrollLength = experienceChapter.scrollLength;
+const experienceChapterIndex = chapters.findIndex(({ id }) => id === 'experience');
 
 const iconByType: Record<ExperienceIcon, LucideIcon> = {
   education: GraduationCap,
@@ -61,6 +67,21 @@ export function ExperienceSection({ quickView }: { quickView: boolean }) {
     });
     const media = gsap.matchMedia();
     const pathLength = line.getTotalLength();
+    const createChapterProgressTrigger = () => {
+      const chapterTrigger = ScrollTrigger.create({
+        trigger: section,
+        start: 'top top',
+        end: 'bottom top',
+        refreshPriority: chapterRefreshPriority('experience'),
+        onUpdate: (self) => setChapterScroll(experienceChapterIndex, self.progress),
+        onRefresh: (self) => {
+          if (self.isActive) setChapterScroll(experienceChapterIndex, self.progress);
+        },
+        onLeave: () => setChapterScroll(experienceChapterIndex, 1),
+        onLeaveBack: () => setChapterScroll(experienceChapterIndex - 1, 1),
+      });
+      return () => chapterTrigger.kill();
+    };
     let counterStarted = false;
 
     gsap.set(line, { strokeDasharray: pathLength, strokeDashoffset: pathLength });
@@ -76,7 +97,7 @@ export function ExperienceSection({ quickView }: { quickView: boolean }) {
     media.add('(prefers-reduced-motion: no-preference)', () => {
       if (quickView) {
         showStaticTimeline();
-        return;
+        return createChapterProgressTrigger();
       }
 
       const pulsedNodes = new Set<number>();
@@ -104,17 +125,21 @@ export function ExperienceSection({ quickView }: { quickView: boolean }) {
         scrollTrigger: {
           trigger: section,
           start: 'top top',
-          end: () => `+=${experienceScrollLength}%`,
+          end: () => `+=${window.innerHeight * experienceScrollLength / 100}`,
           pin: section,
           pinSpacing: true,
           scrub: 0.7,
           anticipatePin: 1,
           invalidateOnRefresh: true,
+          refreshPriority: chapterRefreshPriority('experience'),
           onToggle: (self) => {
-            if (self.isActive) section.dataset.chapterActive = 'true';
-            else delete section.dataset.chapterActive;
+            if (self.isActive) {
+              section.dataset.chapterActive = 'true';
+              setChapterScroll(experienceChapterIndex, self.progress);
+            } else delete section.dataset.chapterActive;
           },
           onUpdate: (self) => {
+            if (self.isActive) setChapterScroll(experienceChapterIndex, self.progress);
             experienceMilestones.forEach((_, index) => {
               const threshold = (index + 0.4) / experienceMilestones.length;
               if (self.progress < threshold || pulsedNodes.has(index)) return;
@@ -134,6 +159,8 @@ export function ExperienceSection({ quickView }: { quickView: boolean }) {
             });
             if (self.progress >= 1) startCounter();
           },
+          onLeave: () => setChapterScroll(experienceChapterIndex, 1),
+          onLeaveBack: () => setChapterScroll(experienceChapterIndex - 1, 1),
         },
       });
 
@@ -179,7 +206,8 @@ export function ExperienceSection({ quickView }: { quickView: boolean }) {
 
     media.add('(prefers-reduced-motion: reduce)', () => {
       showStaticTimeline();
-      if (quickView) return;
+      const cleanupChapterProgress = createChapterProgressTrigger();
+      if (quickView) return cleanupChapterProgress;
 
       const fadeIn = gsap.fromTo(cards, { autoAlpha: 0 }, {
         autoAlpha: 1,
@@ -193,6 +221,7 @@ export function ExperienceSection({ quickView }: { quickView: boolean }) {
         },
       });
       return () => {
+        cleanupChapterProgress();
         fadeIn.scrollTrigger?.kill();
         fadeIn.kill();
       };

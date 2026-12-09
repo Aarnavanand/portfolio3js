@@ -10,16 +10,19 @@ import type { BloomEffect, ChromaticAberrationEffect } from 'postprocessing';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { introMotion } from '@/components/intro/introMotion';
-import { chapterScrollState, chapters, totalChapterScrollLength } from '@/lib/chapters';
+import {
+  chapterScrollState,
+  chapterToTimelineProgress,
+  chapters,
+  getChapterScrollSnapshot,
+  subscribeToChapterScroll,
+} from '@/lib/chapters';
 
 gsap.registerPlugin(ScrollTrigger);
 
 const power3InOut = gsap.parseEase('power3.inOut');
-const heroChapter = chapters.find(({ id }) => id === 'hero');
-const introScrollLength = chapters.find(({ id }) => id === 'intro')?.scrollLength ?? 0;
-if (!heroChapter) throw new Error('The hero chapter is missing from the chapter registry.');
-const heroScrollLength = heroChapter.scrollLength;
-const narrativeScrollLength = totalChapterScrollLength - introScrollLength;
+const heroChapterIndex = chapters.findIndex(({ id }) => id === 'hero');
+if (heroChapterIndex < 0) throw new Error('The hero chapter is missing from the chapter registry.');
 
 const CAMERA_STOPS = [
   { position: new THREE.Vector3(0, 0, 10), target: new THREE.Vector3(0, 0, 0) },
@@ -32,34 +35,29 @@ const CAMERA_STOPS = [
 
 function useSceneProgress() {
   const progress = useRef(0);
-  const heroEndProgress = useRef(heroScrollLength / narrativeScrollLength);
+  const heroEndProgress = useRef(chapterToTimelineProgress(heroChapterIndex, 1));
 
   useEffect(() => {
-    const root = document.querySelector<HTMLElement>('#journey');
-    const hero = document.querySelector<HTMLElement>('#home');
-    if (!root || !hero) return;
-
-    const updateHeroEndProgress = () => {
-      const scrollRange = Math.max(1, root.scrollHeight - window.innerHeight);
-      heroEndProgress.current = MathUtils.clamp(hero.offsetHeight / scrollRange, 0.02, 0.3);
-    };
-    updateHeroEndProgress();
-    window.addEventListener('resize', updateHeroEndProgress);
-
-    const masterTimeline = gsap.timeline({
-      scrollTrigger: {
-        trigger: root,
-        start: 'top top',
-        end: 'bottom bottom',
-        scrub: 0.8,
-        invalidateOnRefresh: true,
-      },
-    });
+    const masterTimeline = gsap.timeline({ paused: true });
     masterTimeline.to(progress, { current: 1, duration: 1, ease: 'none' });
 
+    let progressTween: gsap.core.Tween | null = null;
+    const syncProgress = () => {
+      const { chapterIndex, chapterProgress } = getChapterScrollSnapshot();
+      progressTween?.kill();
+      progressTween = gsap.to(masterTimeline, {
+        progress: chapterToTimelineProgress(chapterIndex, chapterProgress),
+        duration: 0.6,
+        ease: 'power3.out',
+        overwrite: true,
+      });
+    };
+    const unsubscribe = subscribeToChapterScroll(syncProgress);
+    syncProgress();
+
     return () => {
-      window.removeEventListener('resize', updateHeroEndProgress);
-      masterTimeline.scrollTrigger?.kill();
+      unsubscribe();
+      progressTween?.kill();
       masterTimeline.kill();
     };
   }, []);

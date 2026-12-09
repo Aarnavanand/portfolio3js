@@ -1,9 +1,45 @@
+'use client';
+
+import { useEffect, useRef } from 'react';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { ArrowDown, ArrowUpRight, Orbit } from 'lucide-react';
+import { chapterRefreshPriority, chapters, setChapterScroll } from '@/lib/chapters';
 import { scrollToSection } from '@/lib/navigation';
 
+gsap.registerPlugin(ScrollTrigger);
+
+const heroChapterIndex = chapters.findIndex(({ id }) => id === 'hero');
+
 export function HeroSection() {
+  const sectionRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const section = sectionRef.current;
+    if (!section) return;
+
+    const context = gsap.context(() => {
+      const progressTimeline = gsap.timeline({
+        scrollTrigger: {
+          trigger: section,
+          start: 'top top',
+          end: 'bottom top',
+          refreshPriority: chapterRefreshPriority('hero'),
+          onUpdate: (self) => setChapterScroll(heroChapterIndex, self.progress),
+          onRefresh: (self) => {
+            if (self.isActive) setChapterScroll(heroChapterIndex, self.progress);
+          },
+          onLeave: () => setChapterScroll(heroChapterIndex, 1),
+        },
+      });
+      progressTimeline.to({}, { duration: 1 });
+    }, section);
+
+    return () => context.revert();
+  }, []);
+
   return (
-    <section id="home" className="hero-section scroll-mt-24">
+    <section id="home" ref={sectionRef} className="hero-section scroll-mt-24">
       <div className="hero-copy">
         <p className="eyebrow"><Orbit size={15} aria-hidden="true" /> DEVELOPER · BUILDER · EXPLORER</p>
         <h1 className="hero-title" aria-label="Aarnav Anand">

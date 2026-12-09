@@ -4,7 +4,13 @@ import { useEffect, useRef, useState, type FormEvent, type MouseEvent as ReactMo
 import { ArrowUpRight, Check, Copy, Github, Linkedin, LoaderCircle, Mail, Send, Twitter } from 'lucide-react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import { chapterScrollState, chapters, registerChapterLifecycle } from '@/lib/chapters';
+import {
+  chapterRefreshPriority,
+  chapterScrollState,
+  chapters,
+  setChapterScroll,
+  registerChapterLifecycle,
+} from '@/lib/chapters';
 import { scrollToSection } from '@/lib/navigation';
 
 gsap.registerPlugin(ScrollTrigger);
@@ -13,6 +19,7 @@ const contactEmail = process.env.NEXT_PUBLIC_CONTACT_EMAIL;
 const contactChapter = chapters.find(({ id }) => id === 'contact');
 if (!contactChapter) throw new Error('The Contact chapter is missing from the chapter registry.');
 const contactScrollLength = contactChapter.scrollLength;
+const contactChapterIndex = chapters.findIndex(({ id }) => id === 'contact');
 
 const socialLinks = [
   { label: 'GitHub', href: 'https://github.com/Aarnavanand', icon: Github },
@@ -38,6 +45,7 @@ export function ContactSection() {
     const updateChapterState = (active: boolean, progress: number) => {
       chapterScrollState.contact.active = active;
       chapterScrollState.contact.progress = progress;
+      if (active) setChapterScroll(contactChapterIndex, progress);
       if (active) section.dataset.chapterActive = 'true';
       else delete section.dataset.chapterActive;
     };
@@ -55,14 +63,17 @@ export function ContactSection() {
         scrollTrigger: {
           trigger: section,
           start: 'top top',
-          end: () => `+=${contactScrollLength}%`,
+          end: () => `+=${window.innerHeight * contactScrollLength / 100}`,
           pin: pin ? section : false,
           pinSpacing: pin,
           scrub: reducedMotion ? false : 0.7,
-          anticipatePin: pin ? 1 : 0,
+          anticipatePin: 1,
           invalidateOnRefresh: true,
+          refreshPriority: chapterRefreshPriority('contact'),
           onToggle: (self) => updateChapterState(self.isActive, self.progress),
           onUpdate: (self) => updateChapterState(self.isActive, self.progress),
+          onLeave: () => setChapterScroll(contactChapterIndex, 1),
+          onLeaveBack: () => setChapterScroll(contactChapterIndex - 1, 1),
         },
       });
 

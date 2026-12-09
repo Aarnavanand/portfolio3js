@@ -9,7 +9,6 @@ import { chapters, registerChapterLifecycle } from '@/lib/chapters';
 import { pauseSmoothScroll, resumeSmoothScroll } from '@/lib/navigation';
 
 const sessionKey = 'aarnav-big-bang-intro-played';
-const introChapter = chapters.find(({ id }) => id === 'intro');
 
 function AssetProgress() {
   const { progress, errors } = useProgress();
@@ -55,7 +54,6 @@ export default function BigBangIntro() {
   const flashRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
-    if (!introChapter) throw new Error('The intro chapter is missing from the chapter registry.');
     const heroChapter = chapters.find(({ id }) => id === 'hero');
     const heroCopy = document.querySelector<HTMLElement>('.hero-copy');
     const heroLetters = gsap.utils.toArray<HTMLElement>('.hero-name-char');
@@ -129,7 +127,7 @@ export default function BigBangIntro() {
       skipTimer = window.setTimeout(() => setShowSkip(true), 500);
 
       if (reducedMotion) {
-        master = gsap.timeline({ onComplete: () => introChapter.exit() });
+        master = gsap.timeline({ onComplete: finish });
         master
           .to(curtainRef.current, {
             '--intro-curtain-opacity': 0,
@@ -147,7 +145,7 @@ export default function BigBangIntro() {
         return;
       }
 
-      const timeline = gsap.timeline({ paused: true, onComplete: () => introChapter.exit() });
+      const timeline = gsap.timeline({ paused: true, onComplete: finish });
       timelineRef.current = timeline;
       master = timeline;
       timeline
@@ -211,7 +209,6 @@ export default function BigBangIntro() {
       timeline.play(0);
     };
 
-    const unregister = registerChapterLifecycle('intro', { enter: start, exit: finish });
     const unregisterHero = registerChapterLifecycle('hero', { enter: enterHero });
     try {
       if (window.sessionStorage.getItem(sessionKey) === 'true') {
@@ -221,11 +218,11 @@ export default function BigBangIntro() {
         root.dataset.introComplete = 'true';
         heroChapter.enter();
       } else {
-        introChapter.enter();
+        start();
       }
     } catch (error) {
       console.warn('Unable to read the intro session preference.', error);
-      introChapter.enter();
+      start();
     }
 
     return () => {
@@ -234,7 +231,6 @@ export default function BigBangIntro() {
       skipTweenRef.current?.kill();
       master?.kill();
       heroEntrance?.kill();
-      unregister();
       unregisterHero();
       heroEnteredRef.current = false;
       delete root.dataset.heroEntered;

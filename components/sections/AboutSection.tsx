@@ -6,7 +6,13 @@ import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { ArrowUpRight, Code2, Compass, Layers3 } from 'lucide-react';
 import { portfolioStats } from '@/data/stats';
-import { chapterScrollState, chapters, registerChapterLifecycle } from '@/lib/chapters';
+import {
+  chapterRefreshPriority,
+  chapterScrollState,
+  chapters,
+  setChapterScroll,
+  registerChapterLifecycle,
+} from '@/lib/chapters';
 import { SectionHeading } from './SectionHeading';
 
 gsap.registerPlugin(ScrollTrigger);
@@ -18,6 +24,7 @@ function getAboutChapterScrollLength() {
 }
 
 const aboutChapterScrollLength = getAboutChapterScrollLength();
+const aboutChapterIndex = chapters.findIndex(({ id }) => id === 'about');
 
 const focusAreas = [
   { icon: Code2, title: 'Full-stack systems', copy: 'Building dependable experiences across the stack.' },
@@ -56,7 +63,23 @@ export function AboutSection({ quickView }: { quickView: boolean }) {
 
   useEffect(() => {
     const section = sectionRef.current;
-    if (!section || quickView) return;
+    if (!section) return;
+
+    if (quickView) {
+      const chapterTrigger = ScrollTrigger.create({
+        trigger: section,
+        start: 'top top',
+        end: 'bottom top',
+        refreshPriority: chapterRefreshPriority('about'),
+        onUpdate: (self) => setChapterScroll(aboutChapterIndex, self.progress),
+        onRefresh: (self) => {
+          if (self.isActive) setChapterScroll(aboutChapterIndex, self.progress);
+        },
+        onLeave: () => setChapterScroll(aboutChapterIndex, 1),
+        onLeaveBack: () => setChapterScroll(Math.max(0, aboutChapterIndex - 1), 1),
+      });
+      return () => chapterTrigger.kill();
+    }
 
     const panel = section.querySelector<HTMLElement>('.about-panel');
     const unregisterLifecycle = registerChapterLifecycle('about', {
@@ -110,22 +133,31 @@ export function AboutSection({ quickView }: { quickView: boolean }) {
         scrollTrigger: {
           trigger: section,
           start: 'top top',
-          end: () => `+=${aboutChapterScrollLength}%`,
+          end: () => `+=${window.innerHeight * aboutChapterScrollLength / 100}`,
           pin: section,
           pinSpacing: true,
           scrub: 0.65,
           anticipatePin: 1,
           invalidateOnRefresh: true,
+          refreshPriority: chapterRefreshPriority('about'),
           onToggle: (self) => {
             chapterScrollState.about.active = self.isActive;
-            if (self.isActive) section.dataset.chapterActive = 'true';
-            else delete section.dataset.chapterActive;
+            if (self.isActive) {
+              section.dataset.chapterActive = 'true';
+              setChapterScroll(aboutChapterIndex, self.progress);
+            } else delete section.dataset.chapterActive;
           },
           onUpdate: (self) => {
             chapterScrollState.about.progress = self.progress;
+            if (self.isActive) setChapterScroll(aboutChapterIndex, self.progress);
             const nextBeat = Math.min(beats.length - 1, Math.floor(self.progress * beats.length));
             setActiveBeat((currentBeat) => currentBeat === nextBeat ? currentBeat : nextBeat);
           },
+          onRefresh: (self) => {
+            if (self.isActive) setChapterScroll(aboutChapterIndex, self.progress);
+          },
+          onLeave: () => setChapterScroll(aboutChapterIndex, 1),
+          onLeaveBack: () => setChapterScroll(Math.max(0, aboutChapterIndex - 1), 1),
         },
       });
 
@@ -183,6 +215,7 @@ export function AboutSection({ quickView }: { quickView: boolean }) {
         ScrollTrigger.create({
           trigger: section,
           start: 'top 60%',
+          refreshPriority: chapterRefreshPriority('about') - 0.5,
           once: true,
           onEnter: () => {
             if (countedCounters.current.has(counter)) {
