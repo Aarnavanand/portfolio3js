@@ -13,6 +13,8 @@ import {
 
 gsap.registerPlugin(ScrollTrigger);
 
+const projectPinId = 'projects-horizontal-pin';
+
 export function ScrollChoreography({ quickView }: { quickView: boolean }) {
   useEffect(() => {
     const media = gsap.matchMedia();
@@ -97,49 +99,84 @@ export function ScrollChoreography({ quickView }: { quickView: boolean }) {
       }
     });
 
-    media.add('(min-width: 761px) and (prefers-reduced-motion: no-preference)', () => {
+    media.add('(min-width: 1024px) and (prefers-reduced-motion: no-preference)', () => {
       const projectGallery = document.querySelector<HTMLElement>('.project-gallery');
+      const projectRail = document.querySelector<HTMLElement>('.project-rail');
       const projectTrack = document.querySelector<HTMLElement>('.project-grid');
       const projectCards = gsap.utils.toArray<HTMLElement>('.project-card');
       const timeline = document.querySelector<HTMLElement>('.timeline');
       const shouldPinProjects = !quickView;
-      const pinProjects = Boolean(projectGallery && projectTrack && projectCards.length > 0 && shouldPinProjects);
+      const pinProjects = Boolean(projectGallery && projectRail && projectTrack && projectCards.length > 0 && shouldPinProjects);
       const cleanupProjectProgress = pinProjects ? undefined : createProjectProgressTrigger();
 
-      if (pinProjects && projectGallery && projectTrack) {
-        const trackDistance = () => Math.max(0, projectTrack.scrollWidth - projectGallery.clientWidth);
+      if (pinProjects && projectGallery && projectRail && projectTrack) {
+        const cardCount = projectCards.length;
+        const trackDistance = () => {
+          const firstCard = projectCards[0];
+          const lastCard = projectCards[cardCount - 1];
+          return Math.max(0, lastCard.offsetLeft - firstCard.offsetLeft);
+        };
+        const holdDistance = () => window.innerHeight * 0.15;
+        let activeCardIndex = -1;
+        const updateActiveCard = (progress: number) => {
+          const index = Math.max(0, Math.min(cardCount - 1, Math.round(progress * (cardCount - 1))));
+          if (index === activeCardIndex) return;
+          activeCardIndex = index;
+          window.dispatchEvent(new CustomEvent('portfolio:active-project', { detail: index }));
+        };
         const projectTimeline = gsap.timeline({
           scrollTrigger: {
+            id: projectPinId,
             trigger: projectGallery,
             start: 'top top+=24',
-            end: () => `+=${trackDistance() + window.innerHeight * 0.15}`,
+            end: () => `+=${trackDistance() + holdDistance()}`,
             pin: projectGallery,
             pinSpacing: true,
-            scrub: 0.8,
+            scrub: true,
+            snap: {
+              snapTo: 1 / (cardCount - 1),
+              duration: { min: 0.25, max: 0.5 },
+              delay: 0.08,
+              ease: 'power3.inOut',
+            },
             invalidateOnRefresh: true,
             anticipatePin: 1,
             refreshPriority: chapterRefreshPriority('projects'),
-            onUpdate: (self) => setChapterScroll(projectChapterIndex, self.progress),
-            onRefresh: (self) => {
-              if (self.isActive) setChapterScroll(projectChapterIndex, self.progress);
+            onUpdate: (self) => {
+              setChapterScroll(projectChapterIndex, self.progress);
+              updateActiveCard(self.progress);
             },
-            onLeave: () => setChapterScroll(projectChapterIndex, 1),
+            onRefresh: (self) => {
+              if (self.isActive) {
+                setChapterScroll(projectChapterIndex, self.progress);
+                updateActiveCard(self.progress);
+              }
+            },
+            onLeave: () => {
+              setChapterScroll(projectChapterIndex, 1);
+              updateActiveCard(1);
+            },
             onLeaveBack: () => setChapterScroll(projectChapterIndex - 1, 1),
           },
         });
+        projectTimeline.to(projectTrack, {
+          x: () => -trackDistance(),
+          ease: 'none',
+          roundProps: 'x',
+          force3D: false,
+        }, 0);
 
-        projectTimeline.to(projectTrack, { x: () => -trackDistance(), ease: 'power3.inOut' }, 0);
-        projectCards.forEach((card, index) => {
-          const position = (index / projectCards.length) * 0.8;
-          projectTimeline.fromTo(card,
-            { scale: 0.88, rotationY: index % 2 === 0 ? -8 : 8, z: -80, filter: 'blur(2px)' },
-            { scale: 1, rotationY: 0, z: 0, filter: 'blur(0px)', duration: 0.18, ease: 'expo.out' },
-            position,
-          );
-          projectTimeline.to(card,
-            { scale: 0.9, rotationY: -5, z: -70, filter: 'blur(1px)', duration: 0.18, ease: 'power3.inOut' },
-            position + 0.18,
-          );
+        gsap.from(projectCards, {
+          y: 18,
+          duration: 0.55,
+          stagger: 0.06,
+          ease: 'expo.out',
+          clearProps: 'transform',
+          scrollTrigger: {
+            trigger: projectGallery,
+            start: 'top 82%',
+            once: true,
+          },
         });
       }
 
@@ -178,10 +215,10 @@ export function ScrollChoreography({ quickView }: { quickView: boolean }) {
       return () => cleanupProjectProgress?.();
     });
 
-    media.add('(max-width: 760px) and (prefers-reduced-motion: no-preference)', () => {
+    media.add('(max-width: 1023px) and (prefers-reduced-motion: no-preference)', () => {
       const cleanupProjectProgress = createProjectProgressTrigger();
       gsap.utils.toArray<HTMLElement>('.content-section:not(#contact)').forEach((section) => {
-        gsap.fromTo(section.querySelectorAll('.section-heading, .about-layout, .project-card, .timeline-entry'),
+        gsap.fromTo(section.querySelectorAll('.section-heading, .about-layout, .timeline-entry'),
           { y: 18, opacity: 0 },
           {
             y: 0,
