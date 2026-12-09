@@ -103,6 +103,8 @@ export function installScrollRefreshListeners() {
 
   refreshAfterFonts();
   document.addEventListener('load', refreshAfterProjectImage, true);
+  const projectImages = Array.from(document.querySelectorAll<HTMLImageElement>('.project-grid img'));
+  if (projectImages.length > 0 && projectImages.every((image) => image.complete)) ScrollTrigger.refresh();
   window.addEventListener('resize', refreshAfterResize, { passive: true });
 
   return () => {
