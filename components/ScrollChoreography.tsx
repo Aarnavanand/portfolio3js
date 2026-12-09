@@ -105,7 +105,7 @@ export function ScrollChoreography({ quickView }: { quickView: boolean }) {
       const projectTrack = document.querySelector<HTMLElement>('.project-grid');
       const projectCards = gsap.utils.toArray<HTMLElement>('.project-card');
       const timeline = document.querySelector<HTMLElement>('.timeline');
-      const shouldPinProjects = !quickView;
+      const shouldPinProjects = !quickView || window.innerWidth >= 1024;
       const pinProjects = Boolean(projectGallery && projectRail && projectTrack && projectCards.length > 0 && shouldPinProjects);
       const cleanupProjectProgress = pinProjects ? undefined : createProjectProgressTrigger();
 
@@ -128,7 +128,7 @@ export function ScrollChoreography({ quickView }: { quickView: boolean }) {
           scrollTrigger: {
             id: projectPinId,
             trigger: projectGallery,
-            start: 'top top+=24',
+            start: 'top top+=88',
             end: () => `+=${trackDistance() + holdDistance()}`,
             pin: projectGallery,
             pinSpacing: true,
