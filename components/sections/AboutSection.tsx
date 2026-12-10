@@ -113,6 +113,7 @@ export function AboutSection({ quickView }: { quickView: boolean }) {
       const photoFrame = section.querySelector<HTMLElement>('.profile-frame');
       const photo = section.querySelector<HTMLElement>('.profile-photo');
       if (!beats.length || !photoFrame || !photo) return;
+      setActiveBeat(0);
       const storyDuration = aboutChapterScrollLength / 100;
       const beatDuration = storyDuration / beats.length;
 

@@ -56,6 +56,7 @@ export function ContactSection() {
     const media = gsap.matchMedia();
 
     const createTimeline = (pin: boolean, reducedMotion: boolean) => {
+      const pinStage = pin && section.scrollHeight <= window.innerHeight;
       const content = [heading, layout];
       gsap.set(content, { autoAlpha: 0, y: reducedMotion ? 0 : 20, filter: 'blur(8px)' });
 
@@ -63,11 +64,11 @@ export function ContactSection() {
         scrollTrigger: {
           trigger: section,
           start: 'top top',
-          end: () => `+=${window.innerHeight * contactScrollLength / 100}`,
-          pin: pin ? section : false,
-          pinSpacing: pin,
+          end: () => pinStage ? `+=${window.innerHeight * contactScrollLength / 100}` : 'bottom top',
+          pin: pinStage ? section : false,
+          pinSpacing: pinStage,
           scrub: reducedMotion ? false : 0.7,
-          anticipatePin: 1,
+          anticipatePin: pinStage ? 1 : 0,
           invalidateOnRefresh: true,
           refreshPriority: chapterRefreshPriority('contact'),
           onToggle: (self) => updateChapterState(self.isActive, self.progress),
@@ -99,7 +100,8 @@ export function ContactSection() {
       };
     };
 
-    media.add('(min-width: 761px) and (prefers-reduced-motion: no-preference)', () => createTimeline(true, false));
+    media.add('(min-width: 761px) and (min-height: 900px) and (prefers-reduced-motion: no-preference)', () => createTimeline(true, false));
+    media.add('(min-width: 761px) and (max-height: 899px) and (prefers-reduced-motion: no-preference)', () => createTimeline(false, false));
     media.add('(max-width: 760px) and (prefers-reduced-motion: no-preference)', () => createTimeline(false, false));
     media.add('(prefers-reduced-motion: reduce)', () => createTimeline(false, true));
 
