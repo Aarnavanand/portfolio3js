@@ -523,22 +523,6 @@ function Moon({ reducedMotion }: { reducedMotion: boolean }) {
             roughness={0.96}
           />
         </mesh>
-        <mesh rotation={[Math.PI / 2.2, 0.2, 0]}>
-          <torusGeometry args={[1.9, 0.008, 4, 96]} />
-          <meshBasicMaterial color="#7c5cff" transparent opacity={0.28} />
-        </mesh>
-        <mesh>
-          <sphereGeometry args={[1.46, 48, 36]} />
-          <shaderMaterial
-            vertexShader={atmosphereVertexShader}
-            fragmentShader={atmosphereFragmentShader}
-            uniforms={{ uColor: { value: new THREE.Color('#a5a2ff') }, uOpacity: { value: 0.48 } }}
-            transparent
-            depthWrite={false}
-            side={THREE.BackSide}
-            blending={THREE.AdditiveBlending}
-          />
-        </mesh>
       </group>
     </group>
   );
@@ -686,10 +670,6 @@ function Astronaut({
       <group ref={astronautBody} position={[0, -0.93, 0]} scale={0.78}>
         <primitive object={gltf.scene} />
       </group>
-      <mesh rotation={[Math.PI / 2.35, 0.18, 0]} position={[0, 0.05, -0.1]}>
-        <torusGeometry args={[1.27, 0.009, 5, 96]} />
-        <meshBasicMaterial color="#8c7aff" transparent opacity={0.42} />
-      </mesh>
       <mesh position={[0.89, 0.55, 0.18]}>
         <sphereGeometry args={[0.045, 12, 12]} />
         <meshBasicMaterial color="#75d9ff" />
@@ -801,6 +781,7 @@ function Planet({
   roughnessUrl,
   ring = false,
   clouds = false,
+  atmosphere,
   reducedMotion,
 }: {
   position: [number, number, number];
@@ -811,6 +792,7 @@ function Planet({
   roughnessUrl?: string;
   ring?: boolean;
   clouds?: boolean;
+  atmosphere?: { color: string; opacity: number };
   reducedMotion: boolean;
 }) {
   const planet = useRef<Mesh>(null);
@@ -893,20 +875,22 @@ function Planet({
           <CloudLayer size={size} />
         </mesh>
       )}
-      <mesh scale={1.055}>
-        <sphereGeometry args={[size, 40, 28]} />
-        <shaderMaterial
-          vertexShader={atmosphereVertexShader}
-          fragmentShader={atmosphereFragmentShader}
-          uniforms={{ uColor: { value: new THREE.Color(color) }, uOpacity: { value: 0.62 } }}
-          transparent
-          depthWrite={false}
-          side={THREE.BackSide}
-          blending={THREE.AdditiveBlending}
-        />
-      </mesh>
+      {atmosphere && (
+        <mesh scale={1.055}>
+          <sphereGeometry args={[size, 40, 28]} />
+          <shaderMaterial
+            vertexShader={atmosphereVertexShader}
+            fragmentShader={atmosphereFragmentShader}
+            uniforms={{ uColor: { value: new THREE.Color(atmosphere.color) }, uOpacity: { value: atmosphere.opacity } }}
+            transparent
+            depthWrite={false}
+            side={THREE.BackSide}
+            blending={THREE.AdditiveBlending}
+          />
+        </mesh>
+      )}
       {ring && (
-        <PlanetRing size={size} />
+        <JupiterRing size={size} />
       )}
     </group>
   );
@@ -959,23 +943,55 @@ function CloudLayer({ size }: { size: number }) {
   );
 }
 
-function PlanetRing({ size }: { size: number }) {
-  const texture = useLoader(THREE.TextureLoader, '/textures/2k_saturn_ring_alpha.png');
-  useEffect(() => {
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 8;
-  }, [texture]);
+const ringVertexShader = `
+  varying vec3 vLocalPosition;
+  varying vec3 vWorldNormal;
+  void main() {
+    vLocalPosition = position;
+    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const ringFragmentShader = `
+  uniform vec3 uColor;
+  uniform float uInner;
+  uniform float uOuter;
+  uniform float uOpacity;
+  uniform vec3 uSunDirection;
+  varying vec3 vLocalPosition;
+  varying vec3 vWorldNormal;
+  void main() {
+    float t = (length(vLocalPosition.xy) - uInner) / (uOuter - uInner);
+    float edge = smoothstep(0.0, 0.24, t) * (1.0 - smoothstep(0.76, 1.0, t));
+    float lambert = 0.4 + 0.6 * abs(dot(normalize(vWorldNormal), normalize(uSunDirection)));
+    gl_FragColor = vec4(uColor * lambert, edge * uOpacity);
+  }
+`;
+
+const SUN_DIRECTION = new THREE.Vector3(5, 7, 9).normalize();
+
+function JupiterRing({ size }: { size: number }) {
+  const inner = size * 1.7;
+  const outer = size * 2.2;
+  const uniforms = useMemo(() => ({
+    uColor: { value: new THREE.Color('#8d7f70') },
+    uInner: { value: inner },
+    uOuter: { value: outer },
+    uOpacity: { value: 0.25 },
+    uSunDirection: { value: SUN_DIRECTION },
+  }), [inner, outer]);
 
   return (
-    <mesh rotation={[-Math.PI / 2.35, 0.3, 0]}>
-      <ringGeometry args={[size * 1.3, size * 2.1, 96]} />
-      <meshBasicMaterial
-        map={texture}
-        color="#c5eaff"
+    <mesh rotation={[-Math.PI / 2 + THREE.MathUtils.degToRad(3), 0, THREE.MathUtils.degToRad(2)]}>
+      <ringGeometry args={[inner, outer, 128]} />
+      <shaderMaterial
+        vertexShader={ringVertexShader}
+        fragmentShader={ringFragmentShader}
+        uniforms={uniforms}
         transparent
-        opacity={0.7}
-        side={THREE.DoubleSide}
         depthWrite={false}
+        side={THREE.DoubleSide}
       />
     </mesh>
   );
@@ -1145,13 +1161,13 @@ function Scene({ reducedMotion }: { reducedMotion: boolean }) {
             normalUrl="/textures/earth-normal.webp"
             roughnessUrl="/textures/earth-roughness.webp"
             size={0.64}
-            ring
             clouds
+            atmosphere={{ color: '#7dd3fc', opacity: 0.9 }}
             reducedMotion={reducedMotion}
           />
         )}
         {loadedAssets.projects && !isMobile && (
-          <Planet position={[5.6, -8.65, -22]} color="#b76b55" textureUrl="/textures/2k_jupiter.webp" size={0.48} reducedMotion={reducedMotion} />
+          <Planet position={[5.6, -8.65, -22]} color="#b76b55" textureUrl="/textures/2k_jupiter.webp" size={0.48} ring reducedMotion={reducedMotion} />
         )}
       </Suspense>
       {loadedAssets.hero ? (

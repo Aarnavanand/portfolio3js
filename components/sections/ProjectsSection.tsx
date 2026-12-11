@@ -4,7 +4,10 @@ import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { ArrowUpRight, Github, Globe2 } from 'lucide-react';
 import { featuredProjects, moreProjects, projectAnchorId } from '@/data/projects';
+import { MiniRock } from '@/components/three/MiniRock';
 import { SectionHeading } from './SectionHeading';
+
+const rockModels = ['/models/meteor_detailed.glb', '/models/rock_largeA.glb', '/models/rock_largeB.glb'];
 
 const projectActiveEvent = 'portfolio:active-project';
 const carouselProjects = [...featuredProjects, ...moreProjects.slice(0, 2)];
@@ -83,8 +86,7 @@ export function ProjectsSection() {
                   />
                 ) : (
                   <div className="project-orbit-art" aria-hidden="true">
-                    <span className="orbit orbit-one" /><span className="orbit orbit-two" />
-                    <span className="orbit-core">{String(index + 1).padStart(2, '0')}</span>
+                    <MiniRock url={rockModels[index % rockModels.length]} />
                   </div>
                 )}
                 <span className="project-category">{project.category}</span>

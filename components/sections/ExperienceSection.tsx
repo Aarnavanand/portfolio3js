@@ -432,9 +432,6 @@ export function ExperienceSection({ quickView }: { quickView: boolean }) {
       className="content-section experience-section"
       data-quick-view={quickView ? 'true' : 'false'}
     >
-      <span className="experience-planet" aria-hidden="true">
-        <span className="experience-planet-atmosphere" />
-      </span>
       <SectionHeading
         chapterId="experience"
         eyebrow="LIFE BEGINS"

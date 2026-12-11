@@ -53,8 +53,7 @@ export function ContactSection({ quickView }: { quickView: boolean }) {
 
   useEffect(() => {
     const section = sectionRef.current;
-    const glow = section?.querySelector<HTMLElement>('.contact-glow');
-    if (!section || !glow || quickView) return;
+    if (!section || quickView) return;
 
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const contactState = chapterScrollState.contact;
@@ -71,7 +70,6 @@ export function ContactSection({ quickView }: { quickView: boolean }) {
     let revealStarted = false;
     let revealFinished = false;
     let revealTimeline: gsap.core.Timeline | undefined;
-    let glowTween: gsap.core.Tween | undefined;
     let revealTrigger: ScrollTrigger | undefined;
     let chapterTrigger: ScrollTrigger | undefined;
     let safetyTimer: gsap.core.Tween | undefined;
@@ -82,17 +80,14 @@ export function ContactSection({ quickView }: { quickView: boolean }) {
       revealFinished = true;
       revealStarted = true;
       revealTimeline?.kill();
-      glowTween?.kill();
       revealTrigger?.kill();
       safetyTimer?.kill();
       gsap.set(revealElements, { clearProps: 'opacity,visibility,filter,transform' });
-      if (!reducedMotion) gsap.set(glow, { opacity: 0.5, scale: 1 });
     };
     const startReveal = () => {
       if (revealStarted) return;
       revealStarted = true;
       revealTimeline?.play();
-      glowTween?.play();
       safetyTimer = gsap.delayedCall(REVEAL_SAFETY_SECONDS, finishReveal);
     };
     const isAtPageEnd = () => window.scrollY >= ScrollTrigger.maxScroll(window) - 4;
@@ -141,11 +136,6 @@ export function ContactSection({ quickView }: { quickView: boolean }) {
             index * 0.06,
           );
         });
-        glowTween = gsap.fromTo(
-          glow,
-          { opacity: 0, scale: 0.96 },
-          { opacity: 0.5, scale: 1, duration: 0.9, ease: 'expo.out', paused: true },
-        );
       }
 
       if (arrivedMidOrAtEnd) {
@@ -251,7 +241,6 @@ export function ContactSection({ quickView }: { quickView: boolean }) {
         description="Open to SDE-1 roles in Delhi NCR (Noida, Gurgaon) or remote."
       />
       <div className="contact-layout" data-reveal="fade">
-        <span className="contact-glow" data-glow aria-hidden="true" />
         <div className="contact-direct">
           <span className="contact-icon"><Mail size={21} aria-hidden="true" /></span>
           <h3>Let's make what's next.</h3>
