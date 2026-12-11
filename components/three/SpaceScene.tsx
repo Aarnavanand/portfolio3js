@@ -1,8 +1,8 @@
 'use client';
 
-import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
+import { Component, Suspense, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
-import { Stars, useAnimations, useGLTF } from '@react-three/drei';
+import { useAnimations, useGLTF } from '@react-three/drei';
 import { Bloom, ChromaticAberration, EffectComposer, Vignette } from '@react-three/postprocessing';
 import { MathUtils, type Group, type InstancedMesh, type Mesh, type PerspectiveCamera } from 'three';
 import * as THREE from 'three';
@@ -24,6 +24,8 @@ const power3InOut = gsap.parseEase('power3.inOut');
 const power3Out = gsap.parseEase('power3.out');
 const heroChapterIndex = chapters.findIndex(({ id }) => id === 'hero');
 if (heroChapterIndex < 0) throw new Error('The hero chapter is missing from the chapter registry.');
+
+const SUN_DIRECTION = new THREE.Vector3(5, 7, 9).normalize();
 
 const CAMERA_STOPS = [
   { position: new THREE.Vector3(0, 0, 10), target: new THREE.Vector3(0, 0, 0) },
@@ -160,6 +162,539 @@ function CameraPath({
   });
 
   return null;
+}
+
+type StarLayerDef = {
+  count: number;
+  xSpread: number;
+  ySpread: number;
+  zRange: [number, number];
+  pointSize: number;
+};
+
+function buildStarLayerGeometry({ count, xSpread, ySpread, zRange, pointSize }: StarLayerDef) {
+  const positions = new Float32Array(count * 3);
+  const sizes = new Float32Array(count);
+  const phases = new Float32Array(count);
+  const colors = new Float32Array(count * 3);
+  const cool = new THREE.Color('#cfe0ff');
+  const warm = new THREE.Color('#ffd9a8');
+  const tint = new THREE.Color();
+
+  for (let index = 0; index < count; index += 1) {
+    const random = (seed: number) => {
+      const value = Math.sin((index + 1) * 127.1 + seed * 311.7) * 43758.5453;
+      return value - Math.floor(value);
+    };
+    positions[index * 3] = (random(1) - 0.5) * 2 * xSpread;
+    positions[index * 3 + 1] = (random(2) - 0.5) * 2 * ySpread;
+    positions[index * 3 + 2] = zRange[0] + random(3) * (zRange[1] - zRange[0]);
+    sizes[index] = pointSize * (0.6 + random(4) * 0.8);
+    phases[index] = random(5) * Math.PI * 2;
+    tint.copy(cool).lerp(warm, Math.pow(random(6), 1.6));
+    colors[index * 3] = tint.r;
+    colors[index * 3 + 1] = tint.g;
+    colors[index * 3 + 2] = tint.b;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+  geometry.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+  geometry.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+  return geometry;
+}
+
+const starVertexShader = `
+  attribute float aSize;
+  attribute float aPhase;
+  attribute vec3 aColor;
+  uniform float uPixelRatio;
+  varying vec3 vColor;
+  varying float vPhase;
+  void main() {
+    vColor = aColor;
+    vPhase = aPhase;
+    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    gl_PointSize = aSize * uPixelRatio * (110.0 / -mvPosition.z);
+    gl_Position = projectionMatrix * mvPosition;
+  }
+`;
+
+const starFragmentShader = `
+  uniform float uTime;
+  uniform float uTwinkle;
+  varying vec3 vColor;
+  varying float vPhase;
+  void main() {
+    float distance = length(gl_PointCoord - vec2(0.5));
+    float alpha = smoothstep(0.5, 0.06, distance);
+    float twinkle = 1.0 - uTwinkle * (0.38 * (0.5 + 0.5 * sin(uTime * (0.5 + fract(vPhase) * 1.4) + vPhase * 43.0)));
+    gl_FragColor = vec4(vColor, alpha * twinkle);
+  }
+`;
+
+function StarField({
+  isMobile,
+  reducedMotion,
+  pointer,
+  velocityStretch,
+}: {
+  isMobile: boolean;
+  reducedMotion: boolean;
+  pointer: MutableRefObject<THREE.Vector2>;
+  velocityStretch: MutableRefObject<number>;
+}) {
+  const group = useRef<Group>(null);
+  const pointerShift = useRef(new THREE.Vector2());
+  const layers = useMemo<StarLayerDef[]>(() => [
+    { count: isMobile ? 420 : 1300, xSpread: 48, ySpread: 30, zRange: [-72, -40], pointSize: 1.5 },
+    { count: isMobile ? 240 : 640, xSpread: 26, ySpread: 17, zRange: [-36, -16], pointSize: 1.2 },
+    { count: isMobile ? 80 : 240, xSpread: 13, ySpread: 9, zRange: [-14, -6], pointSize: 0.9 },
+  ], [isMobile]);
+  const geometries = useMemo(() => layers.map(buildStarLayerGeometry), [layers]);
+  const uniforms = useMemo(() => ({
+    uTime: { value: 0 },
+    uTwinkle: { value: reducedMotion ? 0 : 1 },
+    uPixelRatio: { value: 1 },
+  }), [reducedMotion]);
+  const { gl, size } = useThree();
+
+  useEffect(() => {
+    uniforms.uPixelRatio.value = Math.min(gl.getPixelRatio(), 1.5);
+  }, [gl, size, uniforms]);
+
+  useEffect(() => () => {
+    geometries.forEach((geometry) => geometry.dispose());
+  }, [geometries]);
+
+  useFrame((_, delta) => {
+    uniforms.uTime.value += delta;
+    if (!group.current) return;
+    group.current.scale.z = 1 + velocityStretch.current;
+    if (reducedMotion) return;
+    const targetX = pointer.current.x * 0.06;
+    const targetY = -pointer.current.y * 0.045;
+    pointerShift.current.x = MathUtils.damp(pointerShift.current.x, targetX, 2.2, delta);
+    pointerShift.current.y = MathUtils.damp(pointerShift.current.y, targetY, 2.2, delta);
+    group.current.position.x = pointerShift.current.x;
+    group.current.position.y = pointerShift.current.y;
+  });
+
+  return (
+    <group ref={group}>
+      {geometries.map((geometry, index) => (
+        <points key={index} geometry={geometry} frustumCulled={false}>
+          <shaderMaterial
+            vertexShader={starVertexShader}
+            fragmentShader={starFragmentShader}
+            uniforms={uniforms}
+            transparent
+            depthWrite={false}
+            blending={THREE.AdditiveBlending}
+          />
+        </points>
+      ))}
+    </group>
+  );
+}
+
+function MilkyWay({ reducedMotion }: { reducedMotion: boolean }) {
+  const texture = useLoader(THREE.TextureLoader, '/textures/2k_stars_milky_way.jpg');
+  useEffect(() => {
+    texture.colorSpace = THREE.SRGBColorSpace;
+  }, [texture]);
+
+  return (
+    <mesh rotation={[0.35, 2.1, 0.15]}>
+      <sphereGeometry args={[88, 32, 24]} />
+      <meshBasicMaterial
+        map={texture}
+        side={THREE.BackSide}
+        transparent
+        opacity={reducedMotion ? 0.1 : 0.13}
+        depthWrite={false}
+      />
+    </mesh>
+  );
+}
+
+const atmosphereVertexShader = `
+  varying vec3 vNormal;
+  varying vec3 vViewDirection;
+  void main() {
+    vec4 viewPosition = modelViewMatrix * vec4(position, 1.0);
+    vNormal = normalize(normalMatrix * normal);
+    vViewDirection = normalize(-viewPosition.xyz);
+    gl_Position = projectionMatrix * viewPosition;
+  }
+`;
+
+const atmosphereFragmentShader = `
+  uniform vec3 uColor;
+  uniform float uOpacity;
+  varying vec3 vNormal;
+  varying vec3 vViewDirection;
+  void main() {
+    float rim = pow(1.0 - max(dot(normalize(vNormal), normalize(vViewDirection)), 0.0), 2.6);
+    gl_FragColor = vec4(uColor, rim * uOpacity);
+  }
+`;
+
+const earthSurfaceVertexShader = `
+  varying vec2 vUv;
+  varying vec3 vWorldNormal;
+  void main() {
+    vUv = uv;
+    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const earthSurfaceFragmentShader = `
+  uniform sampler2D uDayMap;
+  uniform sampler2D uNightMap;
+  uniform vec3 uSunDirection;
+  varying vec2 vUv;
+  varying vec3 vWorldNormal;
+  void main() {
+    vec3 normal = normalize(vWorldNormal);
+    float lambert = dot(normal, uSunDirection);
+    float dayAmount = smoothstep(-0.14, 0.28, lambert);
+    vec3 day = texture2D(uDayMap, vUv).rgb * (0.06 + 0.94 * max(lambert, 0.0));
+    vec3 night = texture2D(uNightMap, vUv).rgb;
+    vec3 color = day + night * vec3(1.25, 1.0, 0.72) * (1.0 - dayAmount) * 1.5;
+    gl_FragColor = vec4(color, 1.0);
+  }
+`;
+
+function useSphereTexture(url: string, srgb = true) {
+  const texture = useLoader(THREE.TextureLoader, url);
+  useEffect(() => {
+    texture.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    texture.anisotropy = 8;
+  }, [texture, srgb]);
+  return texture;
+}
+
+function Moon({ reducedMotion }: { reducedMotion: boolean }) {
+  const moon = useRef<Group>(null);
+  const { size } = useThree();
+  const isMobile = size.width < 700;
+  const colorMap = useSphereTexture('/textures/lroc_color_2k.webp');
+  const bumpMap = useSphereTexture('/textures/ldem_3_8bit.webp', false);
+
+  useFrame((_, delta) => {
+    if (moon.current && !reducedMotion) moon.current.rotation.y += delta * 0.03;
+  });
+
+  return (
+    <group position={[isMobile ? 1.7 : 4.2, -2.35, -3.4]}>
+      <group ref={moon}>
+        <mesh>
+          <sphereGeometry args={[1.15, 64, 48]} />
+          <meshStandardMaterial
+            map={colorMap}
+            bumpMap={bumpMap}
+            bumpScale={0.045}
+            color="#cfcfd8"
+            roughness={0.97}
+            metalness={0}
+          />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
+function Earth({ reducedMotion }: { reducedMotion: boolean }) {
+  const planet = useRef<Mesh>(null);
+  const cloudLayer = useRef<Mesh>(null);
+  const { size } = useThree();
+  const isMobile = size.width < 700;
+  const dayMap = useSphereTexture('/textures/2k_earth_daymap.webp');
+  const nightMap = useSphereTexture('/textures/2k_earth_nightmap.png');
+  const cloudMap = useSphereTexture('/textures/2k_earth_clouds.webp', false);
+  const surfaceUniforms = useMemo(() => ({
+    uDayMap: { value: dayMap },
+    uNightMap: { value: nightMap },
+    uSunDirection: { value: SUN_DIRECTION },
+  }), [dayMap, nightMap]);
+
+  useFrame((_, delta) => {
+    if (reducedMotion) return;
+    if (planet.current) planet.current.rotation.y += delta * 0.02;
+    if (cloudLayer.current) cloudLayer.current.rotation.y += delta * 0.032;
+  });
+
+  return (
+    <group position={[isMobile ? 1.5 : 4.5, -6.55, -5.2]}>
+      <mesh ref={planet}>
+        <sphereGeometry args={[0.85, 64, 48]} />
+        <shaderMaterial
+          vertexShader={earthSurfaceVertexShader}
+          fragmentShader={earthSurfaceFragmentShader}
+          uniforms={surfaceUniforms}
+        />
+      </mesh>
+      <mesh ref={cloudLayer} scale={1.012} rotation={[0.02, 0.06, 0]}>
+        <sphereGeometry args={[0.85, 48, 32]} />
+        <meshBasicMaterial color="#f0f4ff" alphaMap={cloudMap} transparent opacity={0.42} depthWrite={false} />
+      </mesh>
+      <mesh scale={1.06}>
+        <sphereGeometry args={[0.85, 48, 32]} />
+        <shaderMaterial
+          vertexShader={atmosphereVertexShader}
+          fragmentShader={atmosphereFragmentShader}
+          uniforms={{ uColor: { value: new THREE.Color('#7dd3fc') }, uOpacity: { value: 0.85 } }}
+          transparent
+          depthWrite={false}
+          side={THREE.BackSide}
+          blending={THREE.AdditiveBlending}
+        />
+      </mesh>
+    </group>
+  );
+}
+
+const ringVertexShader = `
+  varying vec3 vLocalPosition;
+  varying vec3 vWorldNormal;
+  void main() {
+    vLocalPosition = position;
+    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const ringFragmentShader = `
+  uniform vec3 uColor;
+  uniform float uInner;
+  uniform float uOuter;
+  uniform float uOpacity;
+  uniform vec3 uSunDirection;
+  varying vec3 vLocalPosition;
+  varying vec3 vWorldNormal;
+  void main() {
+    float t = (length(vLocalPosition.xy) - uInner) / (uOuter - uInner);
+    float edge = smoothstep(0.0, 0.24, t) * (1.0 - smoothstep(0.76, 1.0, t));
+    float lambert = 0.4 + 0.6 * abs(dot(normalize(vWorldNormal), normalize(uSunDirection)));
+    gl_FragColor = vec4(uColor * lambert, edge * uOpacity);
+  }
+`;
+
+function JupiterRing({ size }: { size: number }) {
+  const inner = size * 1.7;
+  const outer = size * 2.2;
+  const uniforms = useMemo(() => ({
+    uColor: { value: new THREE.Color('#8d7f70') },
+    uInner: { value: inner },
+    uOuter: { value: outer },
+    uOpacity: { value: 0.25 },
+    uSunDirection: { value: SUN_DIRECTION },
+  }), [inner, outer]);
+
+  return (
+    <mesh rotation={[-Math.PI / 2 + THREE.MathUtils.degToRad(3), 0, THREE.MathUtils.degToRad(2)]}>
+      <ringGeometry args={[inner, outer, 128]} />
+      <shaderMaterial
+        vertexShader={ringVertexShader}
+        fragmentShader={ringFragmentShader}
+        uniforms={uniforms}
+        transparent
+        depthWrite={false}
+        side={THREE.DoubleSide}
+      />
+    </mesh>
+  );
+}
+
+function Jupiter({ reducedMotion }: { reducedMotion: boolean }) {
+  const planet = useRef<Mesh>(null);
+  const colorMap = useSphereTexture('/textures/2k_jupiter.webp');
+
+  useFrame((_, delta) => {
+    if (planet.current && !reducedMotion) planet.current.rotation.y += delta * 0.045;
+  });
+
+  return (
+    <group position={[5.6, -8.65, -22]}>
+      <mesh ref={planet}>
+        <sphereGeometry args={[1.2, 56, 40]} />
+        <meshStandardMaterial map={colorMap} roughness={0.85} metalness={0} />
+      </mesh>
+      <JupiterRing size={1.2} />
+    </group>
+  );
+}
+
+function Mars({ reducedMotion }: { reducedMotion: boolean }) {
+  const planet = useRef<Mesh>(null);
+  const colorMap = useSphereTexture('/textures/2k_mars.jpg');
+
+  useFrame((_, delta) => {
+    if (planet.current && !reducedMotion) planet.current.rotation.y += delta * 0.028;
+  });
+
+  return (
+    <group position={[-7.4, -6.2, -24]}>
+      <mesh ref={planet}>
+        <sphereGeometry args={[0.62, 48, 32]} />
+        <meshStandardMaterial map={colorMap} bumpMap={colorMap} bumpScale={0.02} roughness={0.92} metalness={0} />
+      </mesh>
+    </group>
+  );
+}
+
+function makeRockGeometry(seed: number) {
+  const geometry = new THREE.IcosahedronGeometry(1, 2);
+  const positions = geometry.attributes.position;
+  const vertex = new THREE.Vector3();
+  for (let index = 0; index < positions.count; index += 1) {
+    vertex.fromBufferAttribute(positions, index);
+    const noise =
+      Math.sin(vertex.x * 3.1 + seed) * Math.cos(vertex.y * 2.7 + seed * 1.3) * Math.sin(vertex.z * 3.7 + seed * 0.7);
+    vertex.multiplyScalar(1 + noise * 0.24);
+    positions.setXYZ(index, vertex.x, vertex.y, vertex.z);
+  }
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+const ASTEROID_VARIANTS = [
+  { seed: 4.2, tint: '#8a7f72', share: 0.5 },
+  { seed: 9.7, tint: '#6f675e', share: 0.3 },
+  { seed: 15.3, tint: '#9c8f7d', share: 0.2 },
+];
+
+function AsteroidField({ reducedMotion }: { reducedMotion: boolean }) {
+  const root = useRef<Group>(null);
+  const meshes = useRef<Array<InstancedMesh | null>>([]);
+  const { size } = useThree();
+  const isMobile = size.width < 700;
+  const total = isMobile ? 20 : 64;
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const geometries = useMemo(() => ASTEROID_VARIANTS.map(({ seed }) => makeRockGeometry(seed)), []);
+
+  const perVariant = useMemo(() => {
+    const counts: number[] = [];
+    let assigned = 0;
+    ASTEROID_VARIANTS.forEach(({ share }, index) => {
+      const count = index === ASTEROID_VARIANTS.length - 1
+        ? total - assigned
+        : Math.round(total * share);
+      counts.push(count);
+      assigned += count;
+    });
+    return counts;
+  }, [total]);
+
+  const instances = useMemo(() => {
+    const items: Array<{
+      variant: number;
+      index: number;
+      position: [number, number, number];
+      axis: THREE.Vector3;
+      speed: number;
+      scale: number;
+      phase: number;
+    }> = [];
+    let variantIndex = 0;
+    let variantCount = 0;
+    for (let index = 0; index < total; index += 1) {
+      while (variantCount >= perVariant[variantIndex]) {
+        variantIndex += 1;
+        variantCount = 0;
+      }
+      const random = (seed: number) => {
+        const value = Math.sin((index + 1) * 91.7 + seed * 173.3) * 26541.31;
+        return value - Math.floor(value);
+      };
+      items.push({
+        variant: variantIndex,
+        index: variantCount,
+        position: [
+          (random(1) - 0.5) * 11,
+          -3.1 + (random(2) - 0.5) * 2.6,
+          -7.5 + random(3) * 5.5,
+        ],
+        axis: new THREE.Vector3(random(4) - 0.5, random(5) - 0.5, random(6) - 0.5).normalize(),
+        speed: 0.12 + random(7) * 0.3,
+        scale: 0.05 + random(8) * 0.14,
+        phase: random(9) * Math.PI * 2,
+      });
+      variantCount += 1;
+    }
+    return items;
+  }, [perVariant, total]);
+
+  useEffect(() => {
+    meshes.current.forEach((mesh, variant) => {
+      if (!mesh) return;
+      mesh.count = perVariant[variant];
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    });
+  }, [perVariant]);
+
+  useEffect(() => () => {
+    geometries.forEach((geometry) => geometry.dispose());
+  }, [geometries]);
+
+  useFrame((state) => {
+    const group = root.current;
+    if (!group) return;
+    const active = chapterScrollState.skills.active;
+    group.visible = active;
+    if (!active) return;
+
+    const progress = MathUtils.clamp(chapterScrollState.skills.progress, 0, 1);
+    const fadeIn = MathUtils.clamp((progress - 0.3) / 0.2, 0, 1);
+    const fadeOut = 1 - MathUtils.clamp((progress - 0.82) / 0.16, 0, 1);
+    const opacity = fadeIn * fadeOut;
+
+    meshes.current.forEach((mesh) => {
+      if (mesh) {
+        const material = mesh.material as THREE.MeshStandardMaterial;
+        material.opacity = opacity;
+        mesh.visible = opacity > 0.01;
+      }
+    });
+    if (opacity <= 0.01) return;
+
+    const time = state.clock.elapsedTime;
+    instances.forEach(({ variant, index, position, axis, speed, scale, phase }) => {
+      const mesh = meshes.current[variant];
+      if (!mesh) return;
+      const drift = reducedMotion ? 0 : Math.sin(time * 0.16 + phase) * 0.35;
+      dummy.position.set(position[0] + drift, position[1] + Math.sin(time * 0.11 + phase) * 0.12, position[2]);
+      if (!reducedMotion) {
+        dummy.quaternion.setFromAxisAngle(axis, time * speed + phase);
+      } else {
+        dummy.quaternion.identity();
+      }
+      dummy.scale.setScalar(scale);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(index, dummy.matrix);
+    });
+    meshes.current.forEach((mesh) => {
+      if (mesh) mesh.instanceMatrix.needsUpdate = true;
+    });
+  });
+
+  return (
+    <group ref={root} visible={false}>
+      {ASTEROID_VARIANTS.map(({ tint }, variant) => (
+        <instancedMesh
+          key={variant}
+          ref={(mesh) => { meshes.current[variant] = mesh; }}
+          args={[geometries[variant], undefined, perVariant[variant]]}
+          frustumCulled={false}
+        >
+          <meshStandardMaterial color={tint} roughness={0.96} metalness={0.02} flatShading transparent opacity={0} />
+        </instancedMesh>
+      ))}
+    </group>
+  );
 }
 
 const CONSTELLATION_POSITIONS: [number, number, number][] = [
@@ -357,177 +892,6 @@ function SkillsGalaxyDust({ reducedMotion }: { reducedMotion: boolean }) {
   );
 }
 
-function createDetailMaps(colorMap: THREE.DataTexture) {
-  const { data, width, height } = colorMap.image as {
-    data: Uint8Array;
-    width: number;
-    height: number;
-  };
-  const bumpPixels = new Uint8Array(width * height * 4);
-  const normalPixels = new Uint8Array(width * height * 4);
-  const roughnessPixels = new Uint8Array(width * height * 4);
-
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      const offset = (y * width + x) * 4;
-      const left = (y * width + (x + width - 1) % width) * 4;
-      const right = (y * width + (x + 1) % width) * 4;
-      const above = (Math.max(0, y - 1) * width + x) * 4;
-      const below = (Math.min(height - 1, y + 1) * width + x) * 4;
-      const dx = (data[right] - data[left]) / 255;
-      const dy = (data[below] - data[above]) / 255;
-      const normalLength = Math.hypot(dx * 2.2, dy * 2.2, 1);
-      const heightValue = (data[offset] + data[offset + 1] + data[offset + 2]) / 3;
-      bumpPixels[offset] = heightValue;
-      bumpPixels[offset + 1] = heightValue;
-      bumpPixels[offset + 2] = heightValue;
-      bumpPixels[offset + 3] = 255;
-      normalPixels[offset] = ((-dx * 2.2) / normalLength * 0.5 + 0.5) * 255;
-      normalPixels[offset + 1] = ((-dy * 2.2) / normalLength * 0.5 + 0.5) * 255;
-      normalPixels[offset + 2] = (1 / normalLength * 0.5 + 0.5) * 255;
-      normalPixels[offset + 3] = 255;
-      const roughness = Math.min(250, Math.max(150, 216 + (data[offset] - 128) * 0.22));
-      roughnessPixels[offset] = roughness;
-      roughnessPixels[offset + 1] = roughness;
-      roughnessPixels[offset + 2] = roughness;
-      roughnessPixels[offset + 3] = 255;
-    }
-  }
-
-  const bump = new THREE.DataTexture(bumpPixels, width, height, THREE.RGBAFormat);
-  const normal = new THREE.DataTexture(normalPixels, width, height, THREE.RGBAFormat);
-  const roughness = new THREE.DataTexture(roughnessPixels, width, height, THREE.RGBAFormat);
-  bump.needsUpdate = true;
-  normal.needsUpdate = true;
-  roughness.needsUpdate = true;
-  return { bump, normal, roughness };
-}
-
-const atmosphereVertexShader = `
-  varying vec3 vNormal;
-  varying vec3 vViewDirection;
-  void main() {
-    vec4 viewPosition = modelViewMatrix * vec4(position, 1.0);
-    vNormal = normalize(normalMatrix * normal);
-    vViewDirection = normalize(-viewPosition.xyz);
-    gl_Position = projectionMatrix * viewPosition;
-  }
-`;
-
-const atmosphereFragmentShader = `
-  uniform vec3 uColor;
-  uniform float uOpacity;
-  varying vec3 vNormal;
-  varying vec3 vViewDirection;
-  void main() {
-    float rim = pow(1.0 - max(dot(normalize(vNormal), normalize(vViewDirection)), 0.0), 2.6);
-    gl_FragColor = vec4(uColor, rim * uOpacity);
-  }
-`;
-
-function Moon({ reducedMotion }: { reducedMotion: boolean }) {
-  const moon = useRef<Group>(null);
-  const { size } = useThree();
-  const isMobile = size.width < 700;
-  const [lunarColor, lunarHeight] = useLoader(THREE.TextureLoader, [
-    '/textures/lroc_color_2k.webp',
-    '/textures/ldem_3_8bit.webp',
-  ]);
-  useEffect(() => {
-    lunarColor.colorSpace = THREE.SRGBColorSpace;
-    lunarColor.anisotropy = 8;
-    lunarHeight.colorSpace = THREE.NoColorSpace;
-    lunarHeight.anisotropy = 8;
-  }, [lunarColor, lunarHeight]);
-  const maps = useMemo(() => {
-    const width = isMobile ? 256 : 512;
-    const height = width / 2;
-    const pixels = new Uint8Array(width * height * 4);
-    const random = (seed: number) => {
-      const value = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
-      return value - Math.floor(value);
-    };
-    const craters = Array.from({ length: 42 }, (_, index) => ({
-      u: random(index + 1),
-      v: 0.08 + random(index + 61) * 0.84,
-      radius: 0.006 + random(index + 121) * 0.019,
-    }));
-    const maria = Array.from({ length: 5 }, (_, index) => ({
-      u: random(index + 221),
-      v: 0.2 + random(index + 241) * 0.6,
-      radius: 0.09 + random(index + 261) * 0.08,
-    }));
-
-    for (let y = 0; y < height; y += 1) {
-      for (let x = 0; x < width; x += 1) {
-        const u = x / width;
-        const v = y / height;
-        let shade =
-          135 +
-          Math.sin(x * 0.035 + y * 0.021) * 5 +
-          Math.sin(x * 0.11 - y * 0.074) * 2.5 +
-          Math.sin(x * 0.47 + y * 0.39) * 1.2;
-
-        for (const crater of craters) {
-          const dx = Math.min(Math.abs(u - crater.u), 1 - Math.abs(u - crater.u)) * Math.cos((v - 0.5) * Math.PI);
-          const distance = Math.hypot(dx, v - crater.v) / crater.radius;
-          if (distance < 0.68) shade -= 24 * (1 - distance / 0.68);
-          else if (distance < 1.08) shade += 12 * (1 - Math.abs(distance - 0.88) / 0.2);
-        }
-
-        for (const region of maria) {
-          const dx = Math.min(Math.abs(u - region.u), 1 - Math.abs(u - region.u)) * Math.cos((v - 0.5) * Math.PI);
-          const distance = Math.hypot(dx, v - region.v) / region.radius;
-          if (distance < 1) shade -= 12 * (1 - distance * distance);
-        }
-
-        const value = Math.max(70, Math.min(185, Math.round(shade)));
-        const offset = (y * width + x) * 4;
-        pixels[offset] = value;
-        pixels[offset + 1] = value;
-        pixels[offset + 2] = value + 5;
-        pixels[offset + 3] = 255;
-      }
-    }
-
-    const texture = new THREE.DataTexture(pixels, width, height, THREE.RGBAFormat);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 8;
-    texture.needsUpdate = true;
-    return { color: texture, ...createDetailMaps(texture) };
-  }, [isMobile]);
-
-  useFrame((_, delta) => {
-    if (moon.current && !reducedMotion) moon.current.rotation.y += delta * 0.035;
-  });
-
-  useEffect(() => () => {
-    maps.color.dispose();
-    maps.bump.dispose();
-    maps.normal.dispose();
-    maps.roughness.dispose();
-  }, [maps]);
-
-  return (
-    <group position={[size.width < 700 ? 1.7 : 4.2, -2.35, -3.4]}>
-      <group ref={moon}>
-        <mesh>
-          <sphereGeometry args={[1.42, 64, 48]} />
-          <meshStandardMaterial
-            map={lunarColor}
-            normalMap={maps.normal}
-            bumpMap={lunarHeight}
-            bumpScale={0.06}
-            roughnessMap={maps.roughness}
-            color="#d5d4dc"
-            roughness={0.96}
-          />
-        </mesh>
-      </group>
-    </group>
-  );
-}
-
 function ProceduralAstronaut({
   pointer,
   progress,
@@ -695,347 +1059,8 @@ class ModelErrorBoundary extends Component<
   }
 }
 
-function StarInstancing({
-  velocity,
-  progress,
-  heroEndProgress,
-  reducedMotion,
-}: {
-  velocity: MutableRefObject<number>;
-  progress: MutableRefObject<number>;
-  heroEndProgress: MutableRefObject<number>;
-  reducedMotion: boolean;
-}) {
-  const mesh = useRef<InstancedMesh>(null);
-  const expansionCycle = useRef(0);
-  const expanding = useRef(false);
-  const { size } = useThree();
-  const count = size.width < 700 ? 360 : 900;
-  const dummy = useMemo(() => new THREE.Object3D(), []);
-  const positions = useMemo(
-    () =>
-      Array.from({ length: 900 }, (_, index) => ({
-        x: Math.sin(index * 127.1) * 18,
-        y: Math.cos(index * 311.7) * 12,
-        z: -4 - ((index * 47) % 48),
-        scale: 0.012 + ((index * 13) % 6) * 0.004,
-      })),
-    [],
-  );
-  const phases = useMemo(() => Float32Array.from({ length: 900 }, (_, index) => (index * 0.618034) % 1), []);
-
-  const writeStarMatrices = useCallback((expansion: number) => {
-    const instanced = mesh.current;
-    if (!instanced) return;
-    for (let index = 0; index < count; index += 1) {
-      const { x, y, z, scale } = positions[index];
-      const cycle = (phases[index] + expansionCycle.current) % 1;
-      const radial = 1 + expansion * cycle;
-      const visibility = expansion > 0 ? Math.sin(Math.PI * cycle) : 1;
-      dummy.position.set(x * radial, y * radial, z);
-      dummy.scale.setScalar(scale * visibility);
-      dummy.updateMatrix();
-      instanced.setMatrixAt(index, dummy.matrix);
-    }
-    instanced.instanceMatrix.needsUpdate = true;
-  }, [count, dummy, phases, positions]);
-
-  useEffect(() => {
-    if (!mesh.current) return;
-    mesh.current.count = count;
-    mesh.current.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    writeStarMatrices(0);
-  }, [count, writeStarMatrices]);
-
-  useFrame((_, delta) => {
-    if (!mesh.current) return;
-    const heroTransition = MathUtils.clamp(progress.current / heroEndProgress.current, 0, 1);
-    const warp = reducedMotion ? 0 : Math.min(power3InOut(heroTransition * 2), power3InOut((1 - heroTransition) * 2));
-    const contact = chapterScrollState.contact;
-    const contactEase = power3InOut(MathUtils.clamp(contact.progress, 0, 1));
-    if (contact.active && !reducedMotion) {
-      expansionCycle.current = (expansionCycle.current + delta * 0.018 * (1 + contactEase * 0.3)) % 1;
-      writeStarMatrices(0.22 * contactEase);
-      expanding.current = true;
-    } else if (expanding.current) {
-      expanding.current = false;
-      writeStarMatrices(0);
-    }
-    mesh.current.scale.set(1, 1, 1 + velocity.current * 2.4 + warp * 2.5 + contact.warp * 0.5);
-  });
-
-  return (
-    <instancedMesh ref={mesh} args={[undefined, undefined, 900]}>
-      <sphereGeometry args={[1, 4, 4]} />
-      <meshBasicMaterial color="#d9e7ff" />
-    </instancedMesh>
-  );
-}
-
-function Planet({
-  position,
-  color,
-  size,
-  textureUrl,
-  normalUrl,
-  roughnessUrl,
-  ring = false,
-  clouds = false,
-  atmosphere,
-  reducedMotion,
-}: {
-  position: [number, number, number];
-  color: string;
-  size: number;
-  textureUrl: string;
-  normalUrl?: string;
-  roughnessUrl?: string;
-  ring?: boolean;
-  clouds?: boolean;
-  atmosphere?: { color: string; opacity: number };
-  reducedMotion: boolean;
-}) {
-  const planet = useRef<Mesh>(null);
-  const cloudLayer = useRef<Mesh>(null);
-  const isMobile = useThree((state) => state.size.width < 700);
-  const colorTexture = useLoader(THREE.TextureLoader, textureUrl);
-  useEffect(() => {
-    colorTexture.colorSpace = THREE.SRGBColorSpace;
-    colorTexture.anisotropy = 8;
-  }, [colorTexture]);
-  const maps = useMemo(() => {
-    const width = isMobile ? 256 : 512;
-    const height = width / 2;
-    const pixels = new Uint8Array(width * height * 4);
-    const base = new THREE.Color(color).convertLinearToSRGB();
-
-    for (let y = 0; y < height; y += 1) {
-      const latitude = y / height;
-      const bands = Math.sin(latitude * Math.PI * 24 + Math.sin(latitude * 31) * 1.8);
-
-      for (let x = 0; x < width; x += 1) {
-        const longitude = x / width;
-        const variation =
-          0.82 +
-          bands * 0.1 +
-          Math.sin(longitude * 51 + latitude * 24) * 0.045 +
-          Math.sin(longitude * 117 - latitude * 79) * 0.025 +
-          Math.sin(longitude * 263 + latitude * 191) * 0.012;
-        const offset = (y * width + x) * 4;
-        pixels[offset] = Math.max(0, Math.min(255, base.r * variation * 255));
-        pixels[offset + 1] = Math.max(0, Math.min(255, base.g * variation * 255));
-        pixels[offset + 2] = Math.max(0, Math.min(255, base.b * variation * 255));
-        pixels[offset + 3] = 255;
-      }
-    }
-
-    const texture = new THREE.DataTexture(pixels, width, height, THREE.RGBAFormat);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 8;
-    texture.needsUpdate = true;
-    return { color: texture, ...createDetailMaps(texture) };
-  }, [color, isMobile]);
-  useFrame((_, delta) => {
-    if (planet.current && !reducedMotion) planet.current.rotation.y += delta * 0.025;
-    if (cloudLayer.current && !reducedMotion) cloudLayer.current.rotation.y += delta * 0.033;
-  });
-
-  useEffect(() => () => {
-    maps.color.dispose();
-    maps.bump.dispose();
-    maps.normal.dispose();
-    maps.roughness.dispose();
-  }, [maps]);
-
-  return (
-    <group position={position}>
-      <mesh ref={planet}>
-        <sphereGeometry args={[size, 40, 28]} />
-        {normalUrl && roughnessUrl ? (
-          <LoadedPlanetMaterial
-            colorTexture={colorTexture}
-            bumpTexture={maps.bump}
-            normalUrl={normalUrl}
-            roughnessUrl={roughnessUrl}
-          />
-        ) : (
-          <meshStandardMaterial
-            map={colorTexture}
-            normalMap={maps.normal}
-            bumpMap={maps.bump}
-            bumpScale={0.025}
-            roughnessMap={maps.roughness}
-            roughness={0.78}
-            metalness={0.04}
-          />
-        )}
-      </mesh>
-      {clouds && (
-        <mesh ref={cloudLayer} scale={1.012} rotation={[0.02, 0.06, 0]}>
-          <CloudLayer size={size} />
-        </mesh>
-      )}
-      {atmosphere && (
-        <mesh scale={1.055}>
-          <sphereGeometry args={[size, 40, 28]} />
-          <shaderMaterial
-            vertexShader={atmosphereVertexShader}
-            fragmentShader={atmosphereFragmentShader}
-            uniforms={{ uColor: { value: new THREE.Color(atmosphere.color) }, uOpacity: { value: atmosphere.opacity } }}
-            transparent
-            depthWrite={false}
-            side={THREE.BackSide}
-            blending={THREE.AdditiveBlending}
-          />
-        </mesh>
-      )}
-      {ring && (
-        <JupiterRing size={size} />
-      )}
-    </group>
-  );
-}
-
-function LoadedPlanetMaterial({
-  colorTexture,
-  bumpTexture,
-  normalUrl,
-  roughnessUrl,
-}: {
-  colorTexture: THREE.Texture;
-  bumpTexture: THREE.Texture;
-  normalUrl: string;
-  roughnessUrl: string;
-}) {
-  const [normalTexture, roughnessTexture] = useLoader(THREE.TextureLoader, [normalUrl, roughnessUrl]);
-  useEffect(() => {
-    normalTexture.colorSpace = THREE.NoColorSpace;
-    roughnessTexture.colorSpace = THREE.NoColorSpace;
-    normalTexture.anisotropy = 8;
-    roughnessTexture.anisotropy = 8;
-  }, [normalTexture, roughnessTexture]);
-
-  return (
-    <meshStandardMaterial
-      map={colorTexture}
-      normalMap={normalTexture}
-      bumpMap={bumpTexture}
-      bumpScale={0.015}
-      roughnessMap={roughnessTexture}
-      roughness={0.76}
-      metalness={0.035}
-    />
-  );
-}
-
-function CloudLayer({ size }: { size: number }) {
-  const texture = useLoader(THREE.TextureLoader, '/textures/2k_earth_clouds.webp');
-  useEffect(() => {
-    texture.colorSpace = THREE.NoColorSpace;
-    texture.anisotropy = 8;
-  }, [texture]);
-
-  return (
-    <>
-      <sphereGeometry args={[size, 40, 28]} />
-      <meshBasicMaterial color="#f0f4ff" alphaMap={texture} transparent opacity={0.36} depthWrite={false} />
-    </>
-  );
-}
-
-const ringVertexShader = `
-  varying vec3 vLocalPosition;
-  varying vec3 vWorldNormal;
-  void main() {
-    vLocalPosition = position;
-    vWorldNormal = normalize(mat3(modelMatrix) * normal);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const ringFragmentShader = `
-  uniform vec3 uColor;
-  uniform float uInner;
-  uniform float uOuter;
-  uniform float uOpacity;
-  uniform vec3 uSunDirection;
-  varying vec3 vLocalPosition;
-  varying vec3 vWorldNormal;
-  void main() {
-    float t = (length(vLocalPosition.xy) - uInner) / (uOuter - uInner);
-    float edge = smoothstep(0.0, 0.24, t) * (1.0 - smoothstep(0.76, 1.0, t));
-    float lambert = 0.4 + 0.6 * abs(dot(normalize(vWorldNormal), normalize(uSunDirection)));
-    gl_FragColor = vec4(uColor * lambert, edge * uOpacity);
-  }
-`;
-
-const SUN_DIRECTION = new THREE.Vector3(5, 7, 9).normalize();
-
-function JupiterRing({ size }: { size: number }) {
-  const inner = size * 1.7;
-  const outer = size * 2.2;
-  const uniforms = useMemo(() => ({
-    uColor: { value: new THREE.Color('#8d7f70') },
-    uInner: { value: inner },
-    uOuter: { value: outer },
-    uOpacity: { value: 0.25 },
-    uSunDirection: { value: SUN_DIRECTION },
-  }), [inner, outer]);
-
-  return (
-    <mesh rotation={[-Math.PI / 2 + THREE.MathUtils.degToRad(3), 0, THREE.MathUtils.degToRad(2)]}>
-      <ringGeometry args={[inner, outer, 128]} />
-      <shaderMaterial
-        vertexShader={ringVertexShader}
-        fragmentShader={ringFragmentShader}
-        uniforms={uniforms}
-        transparent
-        depthWrite={false}
-        side={THREE.DoubleSide}
-      />
-    </mesh>
-  );
-}
-
-function ContactBeacon({ isMobile }: { isMobile: boolean }) {
-  const root = useRef<Group>(null);
-  const uniforms = useMemo(() => ({
-    uColor: { value: new THREE.Color('#a5a2ff') },
-    uOpacity: { value: 0.4 },
-  }), []);
-  const position: [number, number, number] = isMobile ? [-1.6, -8.2, -8] : [-5.8, -8.4, -9];
-
-  useFrame(() => {
-    const group = root.current;
-    if (!group) return;
-    const active = chapterScrollState.contact.active;
-    group.visible = active;
-    if (!active) return;
-    const approach = power3InOut(MathUtils.clamp(chapterScrollState.contact.progress, 0, 1));
-    group.scale.setScalar(0.6 + approach * 0.4);
-    uniforms.uOpacity.value = 0.4 + approach * 0.6;
-  });
-
-  return (
-    <group ref={root} position={position} visible={false}>
-      <mesh>
-        <sphereGeometry args={[1.1, 48, 36]} />
-        <meshStandardMaterial color="#3b2a78" emissive="#5b43c9" emissiveIntensity={0.45} roughness={0.9} />
-      </mesh>
-      <mesh>
-        <sphereGeometry args={[1.22, 48, 36]} />
-        <shaderMaterial
-          vertexShader={atmosphereVertexShader}
-          fragmentShader={atmosphereFragmentShader}
-          uniforms={uniforms}
-          transparent
-          depthWrite={false}
-          blending={THREE.AdditiveBlending}
-        />
-      </mesh>
-    </group>
-  );
-}
+const scrollVelocityStretch = { current: 0 };
+const pointer = { current: new THREE.Vector2() };
 
 function Scene({ reducedMotion }: { reducedMotion: boolean }) {
   const { progress, heroEndProgress } = useSceneProgress();
@@ -1046,7 +1071,6 @@ function Scene({ reducedMotion }: { reducedMotion: boolean }) {
     projects: false,
     experience: false,
   });
-  const pointer = useRef(new THREE.Vector2());
   const scrollVelocity = useRef(0);
   const targetVelocity = useRef(0);
   const aberration = useRef<ChromaticAberrationEffect>(null);
@@ -1120,6 +1144,9 @@ function Scene({ reducedMotion }: { reducedMotion: boolean }) {
       targetVelocity.current = MathUtils.damp(targetVelocity.current, 0, 2.4, delta);
       scrollVelocity.current = MathUtils.damp(scrollVelocity.current, targetVelocity.current, 6, delta);
     }
+    const heroTransition = MathUtils.clamp(progress.current / heroEndProgress.current, 0, 1);
+    const warp = reducedMotion ? 0 : Math.min(power3InOut(heroTransition * 2), power3InOut((1 - heroTransition) * 2));
+    scrollVelocityStretch.current = scrollVelocity.current * 1.4 + warp * 1.6;
 
     const finalWarp = reducedMotion
       ? 0
@@ -1135,40 +1162,20 @@ function Scene({ reducedMotion }: { reducedMotion: boolean }) {
   return (
     <>
       <CameraPath progress={progress} heroEndProgress={heroEndProgress} reducedMotion={reducedMotion} />
-      <ambientLight intensity={0.34} />
-      <hemisphereLight args={['#becdff', '#111126', 0.3]} />
-      <directionalLight position={[5, 7, 9]} intensity={3.1} color="#e2e8ff" />
-      <StarInstancing
-        velocity={scrollVelocity}
-        progress={progress}
-        heroEndProgress={heroEndProgress}
-        reducedMotion={reducedMotion}
-      />
-      <Stars radius={80} depth={45} count={reducedMotion || isMobile ? 250 : 700} factor={2.2} saturation={0.25} fade speed={reducedMotion ? 0 : 0.12} />
+      <ambientLight intensity={0.16} />
+      <hemisphereLight args={['#becdff', '#0a0a18', 0.16]} />
+      <directionalLight position={[5, 7, 9]} intensity={3.2} color="#eaf0ff" />
+      <directionalLight position={[-4, -3, -6]} intensity={0.26} color="#4a5580" />
+      <StarField isMobile={isMobile} reducedMotion={reducedMotion} pointer={pointer} velocityStretch={scrollVelocityStretch} />
+      <MilkyWay reducedMotion={reducedMotion} />
       <AboutConstellation isMobile={isMobile} reducedMotion={reducedMotion} />
-      {!reducedMotion && <ContactBeacon isMobile={isMobile} />}
       <SkillsGalaxyDust reducedMotion={reducedMotion} />
+      <AsteroidField reducedMotion={reducedMotion} />
       <Suspense fallback={null}>
         {loadedAssets.about && <Moon reducedMotion={reducedMotion} />}
-        {loadedAssets.skills && (
-          <Planet position={isMobile ? [-1.4, -4.65, -4.8] : [-4.2, -4.65, -4.8]} color="#653e91" textureUrl="/textures/2k_jupiter.webp" size={0.82} reducedMotion={reducedMotion} />
-        )}
-        {loadedAssets.experience && (
-          <Planet
-            position={isMobile ? [1.5, -6.55, -5.2] : [4.5, -6.55, -5.2]}
-            color="#236d8c"
-            textureUrl="/textures/2k_earth_daymap.webp"
-            normalUrl="/textures/earth-normal.webp"
-            roughnessUrl="/textures/earth-roughness.webp"
-            size={0.64}
-            clouds
-            atmosphere={{ color: '#7dd3fc', opacity: 0.9 }}
-            reducedMotion={reducedMotion}
-          />
-        )}
-        {loadedAssets.projects && !isMobile && (
-          <Planet position={[5.6, -8.65, -22]} color="#b76b55" textureUrl="/textures/2k_jupiter.webp" size={0.48} ring reducedMotion={reducedMotion} />
-        )}
+        {loadedAssets.skills && <Mars reducedMotion={reducedMotion} />}
+        {loadedAssets.projects && !isMobile && <Jupiter reducedMotion={reducedMotion} />}
+        {loadedAssets.experience && <Earth reducedMotion={reducedMotion} />}
       </Suspense>
       {loadedAssets.hero ? (
         <ModelErrorBoundary fallback={<ProceduralAstronaut pointer={pointer} progress={progress} reducedMotion={reducedMotion} />}>
@@ -1235,7 +1242,7 @@ export default function SpaceScene() {
 
   return (
     <Canvas
-      camera={{ position: [0, 0, 10], fov: 48 }}
+      camera={{ position: [0, 0, 10], fov: 48, far: 300 }}
       frameloop={pageVisible ? 'always' : 'never'}
       dpr={isMobile ? [1, 1.25] : [1, 1.65]}
       gl={{ alpha: true, antialias: false, powerPreference: 'low-power' }}
