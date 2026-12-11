@@ -1,0 +1,46 @@
+{
+  "name": "aarnav-portfolio",
+  "version": "2.0.0",
+  "description": "Aarnav Anand - Full Stack Developer Portfolio",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@react-three/drei": "10.7.9",
+    "@react-three/fiber": "9.8.2",
+    "@react-three/postprocessing": "3.2.2",
+    "@tailwindcss/postcss": "4.3.3",
+    "gsap": "3.15.1",
+    "lenis": "1.3.30",
+    "lucide-react": "0.446.0",
+    "next": "15.5.29",
+    "next-themes": "0.4.6",
+    "postprocessing": "6.39.6",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "resend": "6.42.0",
+    "sonner": "1.7.4",
+    "tailwindcss-animate": "1.0.7",
+    "three": "0.187.0",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "@next/eslint-plugin-next": "15.5.29",
+    "@types/node": "22.20.1",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.4",
+    "@types/three": "0.187.0",
+    "eslint": "9.39.5",
+    "postcss": "8.5.26",
+    "tailwindcss": "4.3.3",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0"
+  }
+}
