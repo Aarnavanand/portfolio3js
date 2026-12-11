@@ -10,6 +10,7 @@ import type { BloomEffect, ChromaticAberrationEffect } from 'postprocessing';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { introMotion } from '@/components/intro/introMotion';
+import { Spacecraft } from '@/components/three/Spacecraft';
 import {
   chapterScrollState,
   chapterToTimelineProgress,
@@ -1169,6 +1170,7 @@ function Scene({ reducedMotion }: { reducedMotion: boolean }) {
       <StarField isMobile={isMobile} reducedMotion={reducedMotion} pointer={pointer} velocityStretch={scrollVelocityStretch} />
       <MilkyWay reducedMotion={reducedMotion} />
       <AboutConstellation isMobile={isMobile} reducedMotion={reducedMotion} />
+      <Spacecraft reducedMotion={reducedMotion} />
       <SkillsGalaxyDust reducedMotion={reducedMotion} />
       <AsteroidField reducedMotion={reducedMotion} />
       <Suspense fallback={null}>

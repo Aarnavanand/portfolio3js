@@ -13,6 +13,7 @@ import { HeroSection } from '@/components/sections/HeroSection';
 import { ProjectsSection } from '@/components/sections/ProjectsSection';
 import { SkillsSection } from '@/components/sections/SkillsSection';
 import { chapters } from '@/lib/chapters';
+import { modelCredits } from '@/data/credits';
 import { scrollToSection, scrollToTop } from '@/lib/navigation';
 
 const SpaceExperience = dynamic(() => import('@/components/SpaceExperience'), { ssr: false });
@@ -134,6 +135,13 @@ function PortfolioShell({
         <a className="model-credit" href="https://poly.pizza/m/3hC2i0CTuO" target="_blank" rel="noreferrer">
           Astronaut model by Quaternius · CC0
         </a>
+        <p className="model-credit">
+          {modelCredits.filter(({ name }) => !name.startsWith('Astronaut')).map((credit) => (
+            <span key={credit.name}>
+              {credit.name} by {credit.author} · {credit.license} · <a href={credit.url} target="_blank" rel="noreferrer">source</a>
+            </span>
+          ))}
+        </p>
         <a
           href="#home"
           onClick={(event) => {
